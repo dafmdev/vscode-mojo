@@ -17,6 +17,7 @@ import { SDK, SDKKind } from './pyenv';
 
 const SDK_KIND_LABELS: Record<SDKKind, string> = {
   [SDKKind.Environment]: 'env',
+  [SDKKind.Global]: 'global',
   [SDKKind.Custom]: 'custom',
   [SDKKind.Internal]: 'dev',
 };
@@ -65,7 +66,7 @@ export class SDKStatusBar implements vscode.Disposable {
     );
 
     // Watch for mojo files being created/deleted in the workspace.
-    const watcher = vscode.workspace.createFileSystemWatcher('**/*.mojo');
+    const watcher = vscode.workspace.createFileSystemWatcher('**/*.{mojo,🔥}');
     this.disposables.push(watcher);
     this.disposables.push(
       watcher.onDidCreate(() => {
@@ -88,7 +89,11 @@ export class SDKStatusBar implements vscode.Disposable {
     }
 
     if (this.workspaceHasMojo === undefined) {
-      const results = await vscode.workspace.findFiles('**/*.mojo', null, 1);
+      const results = await vscode.workspace.findFiles(
+        '**/*.{mojo,🔥}',
+        null,
+        1,
+      );
       this.workspaceHasMojo = results.length > 0;
     }
 
@@ -171,9 +176,10 @@ export class SDKStatusBar implements vscode.Disposable {
           '1. The `mojo.sdk.path` override setting\n' +
           '2. The monorepo `.derived/` SDK\n' +
           '3. A workspace-local env: `.pixi/envs/*` with ' +
-          '`bin/mojo` (`pixi add mojo`), then `.venv/` ' +
+          '`bin/mojo` (`pixi add mojo`), then `.venv/` or `venv/` ' +
           'containing `bin/mojo` (`uv pip install mojo`)\n' +
-          '4. The active Python interpreter\n\n' +
+          '4. The active Python interpreter\n' +
+          '5. A global Mojo install (`uv tool install mojo` or `mojo` on `PATH`)\n\n' +
           'Click to view logs.',
       );
       this.statusBarItem.backgroundColor = new vscode.ThemeColor(

@@ -57,6 +57,16 @@
       "notIn": ["string", "comment"]
     },
     {
+      "open": "t\"",
+      "close": "\"",
+      "notIn": ["string", "comment"]
+    },
+    {
+      "open": "T\"",
+      "close": "\"",
+      "notIn": ["string", "comment"]
+    },
+    {
       "open": "b\"",
       "close": "\"",
       "notIn": ["string", "comment"]
@@ -102,6 +112,16 @@
       "notIn": ["string", "comment"]
     },
     {
+      "open": "t'",
+      "close": "'",
+      "notIn": ["string", "comment"]
+    },
+    {
+      "open": "T'",
+      "close": "'",
+      "notIn": ["string", "comment"]
+    },
+    {
       "open": "b'",
       "close": "'",
       "notIn": ["string", "comment"]
@@ -132,9 +152,14 @@
       "end": "^\\s*#\\s*endregion\\b"
     }
   },
+  "wordPattern": "(-?\\d*\\.\\d\\w*)|([^\\`\\~\\!\\@\\#\\%\\^\\&\\*\\(\\)\\-\\=\\+\\[\\{\\]\\}\\\\\\|\\;\\:\\'\\\"\\,\\.\\<\\>\\/\\?\\s]+)",
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(?:(?:__)?async\\s+)?(?:def|fn|class|struct|trait|enum|union|match|case|guard|comptime|for|if|elif|else|while|try|except|finally|with)\\b.*:\\s*(?:#.*)?$",
+    "decreaseIndentPattern": "^\\s*(?:elif|else|except|finally)\\b.*:\\s*(?:#.*)?$"
+  },
   "onEnterRules": [
     {
-      "beforeText": "^\\s*(?:def|class|fn|struct|trait|for|if|elif|else|while|try|with|finally|except|async).*?:\\s*$",
+      "beforeText": "^\\s*(?:def|class|fn|struct|trait|enum|union|match|case|guard|comptime|for|if|elif|else|while|try|with|finally|except|(?:__)?async).*?:\\s*$",
       "action": {
         "indent": "indent"
       }

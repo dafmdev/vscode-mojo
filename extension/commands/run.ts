@@ -11,6 +11,8 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { quote, parse } from 'shell-quote';
 import * as vscode from 'vscode';
 import { DisposableContext } from '../utils/disposableContext';
@@ -20,6 +22,8 @@ import { MojoDebugConfiguration } from '../debug/debug';
 import md5 from 'md5';
 import { Optional } from '../types';
 import { PythonEnvironmentManager, SDK } from '../pyenv';
+
+const execFileAsync = promisify(execFile);
 
 type FileArgs = {
   runArgs: string[];
@@ -88,6 +92,49 @@ class ExecutionManager extends DisposableContext {
       vscode.commands.registerCommand(cmd, (file?: vscode.Uri) => {
         this.executeFileInTerminal(file);
         return true;
+      }),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand(
+        'mojo.file.build',
+        (file?: vscode.Uri) => {
+          this.buildFileInTerminal(file);
+          return true;
+        },
+      ),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand(
+        'mojo.package.precompile',
+        (target?: vscode.Uri) => {
+          this.precompilePackage(target);
+          return true;
+        },
+      ),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand(
+        'mojo.doc.generate',
+        (file?: vscode.Uri) => {
+          this.generateDocsInTerminal(file);
+          return true;
+        },
+      ),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand('mojo.repl.open', () => {
+        this.openRepl();
+        return true;
+      }),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand('mojo.cache.clear', () => {
+        return this.clearCompileCache();
       }),
     );
 
@@ -166,12 +213,14 @@ class ExecutionManager extends DisposableContext {
     }
 
     // Execute the file.
+    const includeArgs = this.getIncludeDirArgs(doc.uri);
     const terminal = this.getTerminalForFile(doc, sdk);
     terminal.show();
     terminal.sendText(
       quote([
         sdk.mojoPath,
         'run',
+        ...includeArgs,
         ...this.getBuildArgs(doc.fileName),
         doc.fileName,
         ...this.getRunArgs(doc.fileName),
@@ -187,6 +236,208 @@ class ExecutionManager extends DisposableContext {
     } else {
       vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
     }
+  }
+
+  private getIncludeDirArgs(uri?: vscode.Uri): string[] {
+    const workspaceFolder = uri
+      ? vscode.workspace.getWorkspaceFolder(uri)
+      : vscode.workspace.workspaceFolders?.[0];
+    const includeDirs = config.get<string[]>(
+      'lsp.includeDirs',
+      workspaceFolder,
+      [],
+    );
+    const args: string[] = [];
+    for (const dir of includeDirs) {
+      args.push('-I', dir);
+    }
+    return args;
+  }
+
+  /**
+   * Build the current Mojo file into a binary in the integrated terminal.
+   */
+  async buildFileInTerminal(file: Optional<vscode.Uri>) {
+    const doc = await this.getDocumentToExecute(file);
+    if (!doc) {
+      return;
+    }
+
+    const sdk = await this.envManager.getActiveSDK();
+    if (!sdk) {
+      vscode.window.showErrorMessage(
+        'No Mojo SDK detected. Configure `mojo.sdk.path` or install Mojo first.',
+      );
+      return;
+    }
+
+    const terminal = this.getTerminalForFile(doc, sdk);
+    terminal.show();
+    terminal.sendText(
+      quote([
+        sdk.mojoPath,
+        'build',
+        ...this.getIncludeDirArgs(doc.uri),
+        ...this.getBuildArgs(doc.fileName),
+        doc.fileName,
+      ]),
+    );
+  }
+
+  /**
+   * Precompile a Mojo package directory into a `.mojoc` artifact.
+   */
+  async precompilePackage(target: Optional<vscode.Uri>) {
+    const sdk = await this.envManager.getActiveSDK();
+    if (!sdk) {
+      vscode.window.showErrorMessage(
+        'No Mojo SDK detected. Configure `mojo.sdk.path` or install Mojo first.',
+      );
+      return;
+    }
+
+    const defaultSource =
+      target?.fsPath ??
+      (vscode.window.activeTextEditor
+        ? path.dirname(vscode.window.activeTextEditor.document.fileName)
+        : (vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '.'));
+
+    const sourceDir = await vscode.window.showInputBox({
+      title: 'Mojo: Precompile Package — Source Directory',
+      prompt: 'Enter the package directory containing __init__.mojo',
+      value: defaultSource,
+    });
+    if (!sourceDir) {
+      return;
+    }
+
+    const defaultOutput = path.join(
+      path.dirname(sourceDir),
+      `${path.basename(sourceDir)}.mojoc`,
+    );
+    const outputFile = await vscode.window.showInputBox({
+      title: 'Mojo: Precompile Package — Output File',
+      prompt: 'Enter the output .mojoc (or .mojopkg) file path',
+      value: defaultOutput,
+    });
+    if (!outputFile) {
+      return;
+    }
+
+    const terminal = this.getNamedTerminal('Mojo: Precompile', sdk);
+    terminal.show();
+    terminal.sendText(
+      quote([
+        sdk.mojoPath,
+        'precompile',
+        ...this.getIncludeDirArgs(vscode.Uri.file(sourceDir)),
+        sourceDir,
+        '-o',
+        outputFile,
+      ]),
+    );
+  }
+
+  /**
+   * Generate JSON documentation from docstrings using `mojo doc`.
+   */
+  async generateDocsInTerminal(file: Optional<vscode.Uri>) {
+    const doc = await this.getDocumentToExecute(file);
+    if (!doc) {
+      return;
+    }
+
+    const sdk = await this.envManager.getActiveSDK();
+    if (!sdk) {
+      vscode.window.showErrorMessage(
+        'No Mojo SDK detected. Configure `mojo.sdk.path` or install Mojo first.',
+      );
+      return;
+    }
+
+    const terminal = this.getNamedTerminal('Mojo: Docs', sdk);
+    terminal.show();
+    terminal.sendText(
+      quote([
+        sdk.mojoPath,
+        'doc',
+        ...this.getIncludeDirArgs(doc.uri),
+        doc.fileName,
+      ]),
+    );
+  }
+
+  /**
+   * Launch an interactive Mojo REPL in an integrated terminal.
+   */
+  async openRepl() {
+    const sdk = await this.envManager.getActiveSDK();
+    if (!sdk) {
+      vscode.window.showErrorMessage(
+        'No Mojo SDK detected. Configure `mojo.sdk.path` or install Mojo first.',
+      );
+      return;
+    }
+
+    const terminal = this.getNamedTerminal('Mojo: REPL', sdk);
+    terminal.show();
+    terminal.sendText(quote([sdk.mojoPath, 'repl']));
+  }
+
+  /**
+   * Clear the Mojo compile cache (`mojo --clear-cache -f`).
+   */
+  async clearCompileCache(): Promise<boolean> {
+    const sdk = await this.envManager.getActiveSDK();
+    if (!sdk) {
+      vscode.window.showErrorMessage(
+        'No Mojo SDK detected. Configure `mojo.sdk.path` or install Mojo first.',
+      );
+      return false;
+    }
+
+    const confirm = await vscode.window.showWarningMessage(
+      'Clear the Mojo compile cache (.mojo_cache)?',
+      { modal: true },
+      'Clear Cache',
+    );
+    if (confirm !== 'Clear Cache') {
+      return false;
+    }
+
+    try {
+      const { stdout, stderr } = await execFileAsync(
+        sdk.mojoPath,
+        ['--clear-cache', '-f'],
+        { env: { ...process.env, ...sdk.getProcessEnv() } },
+      );
+      const details = (
+        stdout ||
+        stderr ||
+        'Mojo compile cache cleared.'
+      ).trim();
+      vscode.window.showInformationMessage(details);
+      return true;
+    } catch (err: unknown) {
+      const message =
+        (err as { stderr?: string }).stderr ||
+        (err instanceof Error ? err.message : String(err));
+      vscode.window.showErrorMessage(
+        `Failed to clear Mojo compile cache: ${message}`,
+      );
+      return false;
+    }
+  }
+
+  private getNamedTerminal(name: string, sdk: SDK): vscode.Terminal {
+    const existing = vscode.window.terminals.find((t) => t.name === name);
+    if (existing) {
+      return existing;
+    }
+    return vscode.window.createTerminal({
+      name,
+      env: sdk.getProcessEnv(),
+    });
   }
 
   /**

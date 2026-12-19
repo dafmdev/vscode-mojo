@@ -20,6 +20,11 @@ import { registerFormatter } from './formatter';
 import { activateRunCommands } from './commands/run';
 import { MojoDebugManager } from './debug/debug';
 import { RpcServer } from './server/RpcServer';
+import { MojoTestManager } from './testing/testing';
+import { registerMojoTaskProvider } from './tasks';
+import { registerMojoCodeLens } from './codelens';
+import { registerMojoCompletionProvider } from './completion';
+import { registerMojoDocumentSymbolProvider } from './symbols';
 import { Mutex } from 'async-mutex';
 import { TelemetryReporter } from './telemetry';
 import { PythonEnvironmentManager } from './pyenv';
@@ -131,6 +136,26 @@ Activating the Mojo Extension
       // Initialize the execution commands.
       this.pushSubscription(
         activateRunCommands(this.pyenvManager, this.extensionContext),
+      );
+
+      // Initialize Mojo tasks (`type: "mojo"`).
+      this.pushSubscription(registerMojoTaskProvider(this.pyenvManager));
+
+      // Initialize TestSuite Test Explorer integration.
+      const testManager = new MojoTestManager(this.pyenvManager, this.logger);
+      this.pushSubscription(testManager);
+      await testManager.activate();
+
+      // Initialize CodeLens for `main` and `test_*` functions.
+      this.pushSubscription(registerMojoCodeLens());
+
+      // Initialize contextual & rust-analyzer-style postfix completions.
+      this.pushSubscription(registerMojoCompletionProvider());
+
+      // Initialize hierarchical DocumentSymbol provider (Outline, Breadcrumbs,
+      // Sticky Scroll, Go to Symbol) when the LSP does not supply one.
+      this.pushSubscription(
+        registerMojoDocumentSymbolProvider(() => this.lspManager),
       );
 
       // Initialize the LSPs

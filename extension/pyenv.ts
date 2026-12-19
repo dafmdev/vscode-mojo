@@ -12,6 +12,8 @@
 //===----------------------------------------------------------------------===//
 
 import * as vscode from 'vscode';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as ini from 'ini';
 import { DisposableContext } from './utils/disposableContext';
 import { PythonExtension, ResolvedEnvironment } from '@vscode/python-extension';
@@ -31,6 +33,7 @@ const exec = util.promisify(callbackExec);
 
 export enum SDKKind {
   Environment = 'environment',
+  Global = 'global',
   Custom = 'custom',
   Internal = 'internal',
 }
@@ -47,8 +50,8 @@ export class SDK {
     readonly version: string,
     /// The path to the language server executable.
     readonly lspPath: string,
-    /// The path to the mblack executable.
-    readonly mblackPath: string,
+    /// The path to the mblack executable, if available in the SDK.
+    readonly mblackPath: string | undefined,
     /// The path to the Mojo LLDB plugin.
     readonly lldbPluginPath: string,
     /// The path to the DAP server executable.
@@ -110,7 +113,7 @@ class HomeSDK extends SDK {
     version: string,
     private homePath: string,
     lspPath: string,
-    mblackPath: string,
+    mblackPath: string | undefined,
     lldbPluginPath: string,
     dapPath: string,
     mojoPath: string,
@@ -303,8 +306,9 @@ export class PythonEnvironmentManager extends DisposableContext {
   /// Finds the active SDK, in priority order:
   /// 1. `mojo.sdk.path` override (if set; fails loudly without falling back)
   /// 2. Monorepo `.derived/` SDK
-  /// 3. Workspace-local env, pixi then uv (gated on `mojo.preferWorkspaceEnv`)
+  /// 3. Workspace-local env, pixi then uv/venv (gated on `mojo.preferWorkspaceEnv`)
   /// 4. SDK from the active Python extension environment
+  /// 5. Global/user-level Mojo installation (`uv tool` or `mojo` on `PATH`)
   public async findActiveSDK(): Promise<SDK | undefined> {
     // 1. User-supplied override path beats every other source. If it's set
     // but doesn't resolve, do NOT fall back — that would silently violate
@@ -336,46 +340,61 @@ export class PythonEnvironmentManager extends DisposableContext {
       return workspaceSDK;
     }
 
-    if (!this.api) {
-      this.logger.warn(
-        'Cannot discover SDK: the Python extension (ms-python.python) is not installed.',
-      );
-      return undefined;
-    }
-
     // 4. Whatever the Python extension reports as the active environment.
-    const envPath = this.api.environments.getActiveEnvironmentPath();
-    const env = await this.api.environments.resolveEnvironment(envPath);
-    this.logger.info('Loading MAX SDK information from Python environment');
-    this.lastLoadedEnv = envPath.path;
+    if (this.api) {
+      const envPath = this.api.environments.getActiveEnvironmentPath();
+      const env = await this.api.environments.resolveEnvironment(envPath);
+      this.logger.info('Loading MAX SDK information from Python environment');
+      this.lastLoadedEnv = envPath.path;
 
-    if (!env) {
-      this.logger.error(
-        'No Python environment could be retrieved from the Python extension.',
-      );
-      // The SDK status bar surfaces "Mojo: No SDK" with diagnostic info in
-      // the tooltip; a transient toast on top of that is redundant noise.
-      return undefined;
-    }
-
-    // We cannot use the environment type information reported by the Python
-    // extension because it considers Conda and wheel-based installs to be the
-    // same, when we need to differentiate them.
-    this.logger.info(`Found Python environment at ${envPath.path}`, env);
-    if (await this.hasPyvenvCfg(env.executable.sysPrefix)) {
-      this.logger.info(
-        `Python environment '${envPath.path}' has a pyvenv.cfg; assuming wheel installation.`,
-      );
-      return this.createSDKFromWheelEnv(env);
+      if (env) {
+        // We cannot use the environment type information reported by the Python
+        // extension because it considers Conda and wheel-based installs to be
+        // the same, when we need to differentiate them.
+        this.logger.info(`Found Python environment at ${envPath.path}`, env);
+        let pythonSDK: SDK | undefined;
+        if (await this.hasPyvenvCfg(env.executable.sysPrefix)) {
+          this.logger.info(
+            `Python environment '${envPath.path}' has a pyvenv.cfg; assuming wheel installation.`,
+          );
+          pythonSDK = await this.createSDKFromWheelEnv(env);
+        } else {
+          this.logger.info(
+            `Python environment '${envPath.path}' does not have a pyvenv.cfg, assuming Conda installation`,
+          );
+          pythonSDK = await this.createSDKFromCondaLayout(
+            SDKKind.Environment,
+            env.executable.sysPrefix,
+          );
+        }
+        if (pythonSDK) {
+          return pythonSDK;
+        }
+      } else {
+        this.logger.warn(
+          'No Python environment could be retrieved from the Python extension.',
+        );
+      }
     } else {
       this.logger.info(
-        `Python environment '${envPath.path}' does not have a pyvenv.cfg, assuming Conda installation`,
-      );
-      return this.createSDKFromCondaLayout(
-        SDKKind.Environment,
-        env.executable.sysPrefix,
+        'Python extension (ms-python.python) is not installed; checking global Mojo installations.',
       );
     }
+
+    // 5. Global/user-level Mojo installation (`uv tool install mojo` or `mojo`
+    // on `PATH`). Works without the Python extension and covers standalone
+    // Mojo installs.
+    const globalSDK = await this.tryGetGlobalSDK();
+    if (globalSDK) {
+      return globalSDK;
+    }
+
+    if (!this.api) {
+      this.logger.warn(
+        'Cannot discover SDK: no local or global Mojo installation found and the Python extension (ms-python.python) is not installed.',
+      );
+    }
+    return undefined;
   }
 
   /// Load the active SDK from the currently active Python environment, or undefined if one is not present.
@@ -483,23 +502,22 @@ export class PythonEnvironmentManager extends DisposableContext {
       path.join(libPath, 'lldb-visualizers'),
     );
     const lldbPath = await retrievePath(path.join(binPath, 'mojo-lldb'));
-    // The debugger requires that we avoid using the wrapped `mojo` entrypoint for specific scenarios.
-    const rawMojoPath = await retrievePath(
-      path.join(libPath, '..', 'bin', 'mojo'),
-    );
 
     if (
       !mojoPath ||
       !lspPath ||
-      !lldbPluginPath ||
-      !rawMojoPath ||
-      !mblackPath ||
       !lldbPluginPath ||
       !dapPath ||
       !visualizerPath ||
       !lldbPath
     ) {
       return undefined;
+    }
+
+    if (!mblackPath) {
+      this.logger.info(
+        `mblack not found in ${binPath}; formatter will fall back to 'mojo format'.`,
+      );
     }
 
     // We don't know the version intrinsically so we need to invoke it ourselves.
@@ -606,6 +624,34 @@ export class PythonEnvironmentManager extends DisposableContext {
     }
   }
 
+  /// Attempt to load an SDK from an arbitrary environment root directory
+  /// (either conda/pixi layout or wheel/venv layout).
+  private async createSDKFromEnvRoot(
+    root: string,
+    kind: SDKKind,
+  ): Promise<SDK | undefined> {
+    if (!(await directoryExists(root))) {
+      return undefined;
+    }
+
+    // If we don't have a pyvenv.cfg, try the conda/pixi layout first.
+    if (!(await this.hasPyvenvCfg(root))) {
+      return this.createSDKFromCondaLayout(kind, root);
+    }
+
+    // Wheel layout: <root>/lib/python<X>.<Y>/site-packages/modular/...
+    const pythonVersion = await this.detectPythonVersion(root);
+    if (pythonVersion) {
+      const [major, minor] = pythonVersion;
+      return this.createSDKFromWheelLayout(root, major, minor, kind);
+    }
+
+    this.logger.debug(
+      `Environment root '${root}' has a 'pyvenv.cfg' but not a 'lib/python*' directory.`,
+    );
+    return undefined;
+  }
+
   /// Attempt to load an SDK from the user-supplied `mojo.sdk.path` setting.
   /// Updates `overridePathState` as a side effect so callers can distinguish
   /// "no override set" from "override set but unusable".
@@ -626,35 +672,9 @@ export class PythonEnvironmentManager extends DisposableContext {
       return undefined;
     }
 
-    // If we don't have a pyvenv.cfg, try the conda/pixi layout first
-    if (!(await this.hasPyvenvCfg(overridePath))) {
-      const sdk = await this.createSDKFromCondaLayout(
-        SDKKind.Custom,
-        overridePath,
-      );
-      this.overridePathState = sdk ? 'valid' : 'invalid';
-      return sdk;
-    }
-
-    // Fall back to the wheel layout: <override>/lib/python<X>.<Y>/site-packages/modular/...
-    const pythonVersion = await this.detectPythonVersion(overridePath);
-    if (pythonVersion) {
-      const [major, minor] = pythonVersion;
-      const sdk = await this.createSDKFromWheelLayout(
-        overridePath,
-        major,
-        minor,
-        SDKKind.Custom,
-      );
-      this.overridePathState = sdk ? 'valid' : 'invalid';
-      return sdk;
-    }
-
-    this.logger.error(
-      `Override path '${overridePath}' has a 'pyvenv.cfg' but not a 'lib/python*' directory.`,
-    );
-    this.overridePathState = 'invalid';
-    return undefined;
+    const sdk = await this.createSDKFromEnvRoot(overridePath, SDKKind.Custom);
+    this.overridePathState = sdk ? 'valid' : 'invalid';
+    return sdk;
   }
 
   /// Find a `python<major>.<minor>` directory under `<root>/lib`, returning
@@ -810,41 +830,120 @@ export class PythonEnvironmentManager extends DisposableContext {
   }
 
   /// Attempt to load a Mojo SDK from a workspace-local uv/venv environment
-  /// (`<workspace>/.venv` containing `bin/mojo`). Caller is responsible for
-  /// gating on `mojo.preferWorkspaceEnv` and ensuring workspace folders are
-  /// present. Mirrors the pixi detection in shape: scans the filesystem
-  /// rather than depending on the Python extension having discovered the
-  /// venv.
+  /// (`<workspace>/.venv` or `<workspace>/venv` containing `bin/mojo`).
+  /// Caller is responsible for gating on `mojo.preferWorkspaceEnv` and
+  /// ensuring workspace folders are present. Mirrors the pixi detection in
+  /// shape: scans the filesystem rather than depending on the Python extension
+  /// having discovered the venv.
   private async tryGetUvVenvSDK(
     workspaceFolders: readonly vscode.WorkspaceFolder[],
   ): Promise<SDK | undefined> {
     for (const folder of workspaceFolders) {
-      const venvRoot = path.join(folder.uri.fsPath, '.venv');
-      if (!(await fileExists(path.join(venvRoot, 'bin', 'mojo')))) {
-        continue;
-      }
-      const pythonVersion = await this.detectPythonVersion(venvRoot);
-      if (!pythonVersion) {
-        this.logger.debug(
-          `Workspace venv ${venvRoot} has no lib/python*/ directory; skipping`,
+      for (const venvDir of ['.venv', 'venv']) {
+        const venvRoot = path.join(folder.uri.fsPath, venvDir);
+        if (!(await fileExists(path.join(venvRoot, 'bin', 'mojo')))) {
+          continue;
+        }
+        const pythonVersion = await this.detectPythonVersion(venvRoot);
+        if (!pythonVersion) {
+          this.logger.debug(
+            `Workspace venv ${venvRoot} has no lib/python*/ directory; skipping`,
+          );
+          continue;
+        }
+        const [major, minor] = pythonVersion;
+        const sdk = await this.createSDKFromWheelLayout(
+          venvRoot,
+          major,
+          minor,
+          SDKKind.Environment,
         );
-        continue;
+        if (!sdk) {
+          continue;
+        }
+        this.recordPickerDivergence(venvRoot);
+        this.logger.info(
+          `Found workspace uv/venv with Mojo SDK at ${venvRoot}`,
+        );
+        return sdk;
       }
-      const [major, minor] = pythonVersion;
-      const sdk = await this.createSDKFromWheelLayout(
-        venvRoot,
-        major,
-        minor,
-        SDKKind.Environment,
-      );
-      if (!sdk) {
-        continue;
-      }
-      this.recordPickerDivergence(venvRoot);
-      this.logger.info(`Found workspace uv/venv with Mojo SDK at ${venvRoot}`);
-      return sdk;
     }
-    this.logger.debug('No workspace .venv with bin/mojo found');
+    this.logger.debug('No workspace .venv/venv with bin/mojo found');
+    return undefined;
+  }
+
+  /// Attempt to discover a global/user-level Mojo SDK from:
+  /// 1. `uv tool` environments (e.g. `~/.local/share/uv/tools/mojo`)
+  /// 2. Any `mojo` executable available on `PATH` (resolving symlinks)
+  private async tryGetGlobalSDK(): Promise<SDK | undefined> {
+    const candidateRoots: string[] = [];
+    const seen = new Set<string>();
+    const addCandidate = (root: string) => {
+      const normalized = path.resolve(root);
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        candidateRoots.push(normalized);
+      }
+    };
+
+    // 1. Check standard `uv tool` directories.
+    const uvToolDirs: string[] = [];
+    if (process.env.UV_TOOL_DIR) {
+      uvToolDirs.push(process.env.UV_TOOL_DIR);
+    }
+    if (process.env.XDG_DATA_HOME) {
+      uvToolDirs.push(path.join(process.env.XDG_DATA_HOME, 'uv', 'tools'));
+    }
+    uvToolDirs.push(path.join(os.homedir(), '.local', 'share', 'uv', 'tools'));
+    for (const toolDir of uvToolDirs) {
+      for (const pkgName of ['mojo', 'modular']) {
+        addCandidate(path.join(toolDir, pkgName));
+      }
+    }
+
+    // 2. Check `mojo` executables on `PATH` (following symlinks to find the
+    // owning environment root).
+    const pathEnv = process.env.PATH ?? '';
+    for (const dir of pathEnv.split(path.delimiter)) {
+      if (!dir) {
+        continue;
+      }
+      const candidateBin = path.join(dir, 'mojo');
+      if (!(await fileExists(candidateBin))) {
+        continue;
+      }
+      let resolvedBin = candidateBin;
+      try {
+        resolvedBin = await fs.promises.realpath(candidateBin);
+      } catch {
+        // Keep the original path if realpath fails.
+      }
+      const binDir = path.dirname(resolvedBin);
+      const parentDir = path.dirname(binDir);
+      addCandidate(parentDir);
+
+      // If `mojo` resolved inside `<env>/lib/pythonX.Y/site-packages/modular/bin/mojo`,
+      // also check `<env>`.
+      const modularMatch = resolvedBin.match(
+        /^(.*)[\\/]lib[\\/]python\d+\.\d+[\\/]site-packages[\\/]modular[\\/]bin[\\/]mojo$/,
+      );
+      if (modularMatch) {
+        addCandidate(modularMatch[1]);
+      }
+    }
+
+    for (const root of candidateRoots) {
+      if (!(await fileExists(path.join(root, 'bin', 'mojo')))) {
+        continue;
+      }
+      const sdk = await this.createSDKFromEnvRoot(root, SDKKind.Global);
+      if (sdk) {
+        this.logger.info(`Found global Mojo SDK at ${root}`);
+        return sdk;
+      }
+    }
+
+    this.logger.debug('No global Mojo SDK found in uv tools or PATH');
     return undefined;
   }
 

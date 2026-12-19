@@ -12,59 +12,30 @@
 //===----------------------------------------------------------------------===//
 
 import { execFile } from 'child_process';
+import * as path from 'path';
 import * as vscode from 'vscode';
 import * as config from '../utils/config';
 import { DisposableContext } from '../utils/disposableContext';
-import * as path from 'path';
 import { Logger } from '../logging';
-import { Optional } from '../types';
 import { PythonEnvironmentManager, SDK } from '../pyenv';
+import { MojoDebugConfiguration } from '../debug/debug';
+import { isMojoFile, readFile } from '../utils/files';
+import {
+  discoverMojoTestsInText,
+  parseTestSuiteOutput,
+  usesTestSuite,
+} from './parser';
+
+const TEST_ID_SEP = '::';
 
 /**
- * An interface defining a source range for a mojo test.
- */
-interface MojoSourceRange {
-  startLine: number;
-  startColumn: number;
-  endLine: number;
-  endColumn: number;
-}
-
-/**
- * An interface defining a mojo test.
- */
-interface MojoTest {
-  id: string;
-  location: Optional<MojoSourceRange>;
-  children: Optional<MojoTest[]>;
-}
-
-/**
- * An interface defining the result of a mojo test execution.
- */
-interface MojoTestExecutionResult {
-  kind: string;
-  testID: string;
-  duration_ms: number;
-
-  error: string;
-  stdOut: string;
-  stdErr: string;
-
-  children: Optional<MojoTestExecutionResult[]>;
-}
-
-/**
- * Class used to register and manage all the necessary constructs to support
- * mojo testing.
+ * Class used to register and manage Mojo 1.2/1.3 `std.testing.TestSuite`
+ * integration in the VS Code Testing Explorer.
  */
 export class MojoTestManager extends DisposableContext {
   private envManager: PythonEnvironmentManager;
   private controller: vscode.TestController;
   private logger: Logger;
-
-  // A tag used to mark doc tests.
-  private docTestTag = new vscode.TestTag('docTest');
   private unitTestTag = new vscode.TestTag('unitTest');
 
   constructor(envManager: PythonEnvironmentManager, logger: Logger) {
@@ -72,421 +43,448 @@ export class MojoTestManager extends DisposableContext {
     this.envManager = envManager;
     this.logger = logger;
 
-    // Register the mojo test controller.
     this.controller = vscode.tests.createTestController(
       'mojoTests',
       'Mojo Tests',
     );
     this.pushSubscription(this.controller);
 
-    // Create the different test profiles.
+    this.controller.resolveHandler = async (item) => {
+      if (!item) {
+        await this.discoverWorkspaceTests();
+      } else if (item.uri) {
+        await this.discoverTestsInUri(item.uri);
+      }
+    };
+
     this.controller.createRunProfile(
       'Run',
       vscode.TestRunProfileKind.Run,
-      (request, token) => {
-        this.runHandler(/*shouldDebug=*/ false, request, token);
-      },
+      (request, token) =>
+        this.runHandler(/*shouldDebug=*/ false, request, token),
+      /*isDefault=*/ true,
+    );
+
+    this.controller.createRunProfile(
+      'Debug',
+      vscode.TestRunProfileKind.Debug,
+      (request, token) =>
+        this.runHandler(/*shouldDebug=*/ true, request, token),
     );
   }
 
   /**
-   * Activate the mojo test context.
+   * Activate the Mojo test explorer watchers and commands.
    */
   async activate() {
     this.pushSubscription(
-      vscode.workspace.onDidOpenTextDocument((event) => {
-        this.discoverTestsInDocument(event);
+      vscode.workspace.onDidOpenTextDocument((doc) => {
+        this.discoverTestsInDocument(doc);
       }),
     );
     this.pushSubscription(
-      vscode.workspace.onDidSaveTextDocument((event) => {
-        this.discoverTestsInDocument(event);
+      vscode.workspace.onDidChangeTextDocument((event) => {
+        this.discoverTestsInDocument(event.document);
       }),
     );
     this.pushSubscription(
-      vscode.workspace.onDidCloseTextDocument((event) => {
-        this.controller.items.delete(event.uri.fsPath);
+      vscode.workspace.onDidSaveTextDocument((doc) => {
+        this.discoverTestsInDocument(doc);
       }),
     );
-    // Process any existing documents.
 
-    // Process any existing documents.
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      '**/*test*.{mojo,🔥}',
+    );
+    this.pushSubscription(watcher);
+    this.pushSubscription(
+      watcher.onDidCreate((uri) => this.discoverTestsInUri(uri)),
+    );
+    this.pushSubscription(
+      watcher.onDidChange((uri) => this.discoverTestsInUri(uri)),
+    );
+    this.pushSubscription(
+      watcher.onDidDelete((uri) => {
+        this.controller.items.delete(uri.fsPath);
+      }),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand(
+        'mojo.test.runSingle',
+        async (uri?: vscode.Uri, testName?: string) => {
+          const targetUri = uri ?? vscode.window.activeTextEditor?.document.uri;
+          if (!targetUri) {
+            return;
+          }
+          await this.discoverTestsInUri(targetUri);
+          const fileItem = this.controller.items.get(targetUri.fsPath);
+          const targetItem = testName
+            ? fileItem?.children.get(
+                `${targetUri.fsPath}${TEST_ID_SEP}${testName}`,
+              )
+            : fileItem;
+          if (!targetItem) {
+            return;
+          }
+          const request = new vscode.TestRunRequest([targetItem]);
+          const cts = new vscode.CancellationTokenSource();
+          try {
+            await this.runHandler(/*shouldDebug=*/ false, request, cts.token);
+          } finally {
+            cts.dispose();
+          }
+        },
+      ),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand(
+        'mojo.test.debugSingle',
+        async (uri?: vscode.Uri, testName?: string) => {
+          const targetUri = uri ?? vscode.window.activeTextEditor?.document.uri;
+          if (!targetUri) {
+            return;
+          }
+          await this.debugTestFile(targetUri, testName ? [testName] : []);
+        },
+      ),
+    );
+
     for (const textDoc of vscode.workspace.textDocuments) {
       this.discoverTestsInDocument(textDoc);
     }
   }
 
-  /**
-   * Handle the given run request.
-   *
-   * @param shouldDebug Whether to run the tests in debug mode.
-   * @param request The test run request.
-   * @param token The cancellation token.
-   */
+  private async discoverWorkspaceTests() {
+    const excludePattern =
+      '**/{.pixi,.venv,venv,node_modules,.git,.derived}/**';
+    const files = await vscode.workspace.findFiles(
+      '**/*test*.{mojo,🔥}',
+      excludePattern,
+    );
+    for (const uri of files) {
+      await this.discoverTestsInUri(uri);
+    }
+  }
+
+  private async discoverTestsInUri(uri: vscode.Uri) {
+    if (!isMojoFile(uri)) {
+      return;
+    }
+    const openDoc = vscode.workspace.textDocuments.find(
+      (doc) => doc.uri.toString() === uri.toString(),
+    );
+    if (openDoc) {
+      this.discoverTestsInDocument(openDoc);
+      return;
+    }
+    const text = await readFile(uri.fsPath);
+    if (text === undefined) {
+      this.controller.items.delete(uri.fsPath);
+      return;
+    }
+    this.updateItemsForFile(uri, text);
+  }
+
+  public discoverTestsInDocument(document: vscode.TextDocument) {
+    if (document.languageId !== 'mojo') {
+      return;
+    }
+    this.updateItemsForFile(document.uri, document.getText());
+  }
+
+  private updateItemsForFile(uri: vscode.Uri, text: string) {
+    const fileName = path.basename(uri.fsPath);
+    const isTestFileName = /(?:^test_.*|_test)\.(?:mojo|🔥)$/.test(fileName);
+    if (!usesTestSuite(text) && !isTestFileName) {
+      this.controller.items.delete(uri.fsPath);
+      return;
+    }
+
+    const discovered = discoverMojoTestsInText(text);
+    if (discovered.length === 0) {
+      this.controller.items.delete(uri.fsPath);
+      return;
+    }
+
+    let fileItem = this.controller.items.get(uri.fsPath);
+    if (!fileItem) {
+      fileItem = this.controller.createTestItem(uri.fsPath, fileName, uri);
+      fileItem.canResolveChildren = false;
+      this.controller.items.add(fileItem);
+    }
+
+    const children: vscode.TestItem[] = discovered.map((test) => {
+      const id = `${uri.fsPath}${TEST_ID_SEP}${test.name}`;
+      const item = this.controller.createTestItem(id, test.name, uri);
+      item.range = new vscode.Range(
+        new vscode.Position(test.line, test.startChar),
+        new vscode.Position(test.line, test.endChar),
+      );
+      item.tags = [this.unitTestTag];
+      return item;
+    });
+
+    fileItem.children.replace(children);
+  }
+
   async runHandler(
-    _shouldDebug: boolean,
+    shouldDebug: boolean,
     request: vscode.TestRunRequest,
     token: vscode.CancellationToken,
   ) {
-    const queue: vscode.TestItem[] = [];
+    // Group requested tests by file path.
+    const testsByFile = new Map<
+      string,
+      { fileItem: vscode.TestItem; tests: vscode.TestItem[]; runAll: boolean }
+    >();
 
-    // Loop through all included tests, or all known tests, and add them to our
-    // queue.
-
-    // Loop through all included tests, or all known tests, and add them to our
-    // queue.
+    const excluded = new Set(request.exclude ?? []);
+    const roots: vscode.TestItem[] = [];
     if (request.include) {
-      request.include.forEach((test) => queue.push(test));
+      request.include.forEach((item) => roots.push(item));
     } else {
-      this.controller.items.forEach((test) => queue.push(test));
+      this.controller.items.forEach((item) => roots.push(item));
     }
 
-    // A set of doc tests that we have seen, mapped to the final code block
-    // to test.
-
-    // A set of doc tests that we have seen, mapped to the final code block
-    // to test.
-    const docTests = new Map<vscode.TestItem, number>();
-    const unitTests = new Set<vscode.TestItem>();
-
-    // Process the queue to collect the tests we want to run.
-    const includedTests: Set<vscode.TestItem> = new Set();
-    while (queue.length > 0 && !token.isCancellationRequested) {
-      const test = queue.pop()!;
-
-      // Skip tests the user asked to exclude
-
-      // Skip tests the user asked to exclude
-      if (request.exclude?.includes(test)) {
+    for (const item of roots) {
+      if (excluded.has(item)) {
         continue;
       }
-
-      // Doc tests are a bit special because each code block is treated as a
-      // separate test, but we want to process them all together in the same
-      // run.
-
-      // Doc tests are a bit special because each code block is treated as a
-      // separate test, but we want to process them all together in the same
-      // run.
-      if (test.tags.includes(this.docTestTag)) {
-        // Track the latest code block we actually want to test. We can find
-        // this by inspecting the label, which is the index of the code block.
-        const testIndex = parseInt(test.label);
-
-        if (testIndex > (docTests.get(test.parent!) ?? -1)) {
-          docTests.set(test.parent!, testIndex);
+      if (item.tags.includes(this.unitTestTag) && item.parent) {
+        const fileItem = item.parent;
+        let entry = testsByFile.get(fileItem.id);
+        if (!entry) {
+          entry = { fileItem, tests: [], runAll: false };
+          testsByFile.set(fileItem.id, entry);
         }
-      } else if (test.tags.includes(this.unitTestTag)) {
-        unitTests.add(test);
-        includedTests.add(test);
+        entry.tests.push(item);
       } else {
-        includedTests.add(test);
-        test.children.forEach((test) => queue.push(test));
-      }
-    }
-
-    // Include any additional doc tests we found that are dependencies of
-    // included tests.
-    for (const [test, latestCodeBlockIdx] of docTests) {
-      if (token.isCancellationRequested) {
-        break;
-      }
-
-      for (let i = 0; i <= latestCodeBlockIdx; ++i) {
-        includedTests.add(test.children.get(test.id + '::' + i.toString())!);
-      }
-    }
-
-    // Build a new request that contains the expanded set of included tests.
-    const excludedTests: vscode.TestItem[] = [];
-    if (request.exclude) {
-      request.exclude.forEach((test) => {
-        if (!includedTests.has(test)) {
-          excludedTests.push(test);
+        const childTests: vscode.TestItem[] = [];
+        item.children.forEach((child) => {
+          if (!excluded.has(child)) {
+            childTests.push(child);
+          }
+        });
+        if (childTests.length > 0) {
+          testsByFile.set(item.id, {
+            fileItem: item,
+            tests: childTests,
+            runAll: excluded.size === 0,
+          });
         }
-      });
+      }
     }
-    request = new vscode.TestRunRequest(
-      Array.from(includedTests.keys()),
-      excludedTests,
-      request.profile,
-    );
+
+    if (shouldDebug) {
+      for (const entry of testsByFile.values()) {
+        if (token.isCancellationRequested || !entry.fileItem.uri) {
+          break;
+        }
+        const onlyNames = entry.runAll ? [] : entry.tests.map((t) => t.label);
+        await this.debugTestFile(entry.fileItem.uri, onlyNames);
+      }
+      return;
+    }
+
     const run = this.controller.createTestRun(request);
-
-    // Process the doc tests collected so far.
-    const testPromises = [];
-    for (const [test, childIdx] of docTests) {
-      if (token.isCancellationRequested) {
-        break;
+    try {
+      const sdk = await this.envManager.getActiveSDK();
+      if (!sdk) {
+        for (const entry of testsByFile.values()) {
+          for (const test of entry.tests) {
+            run.errored(
+              test,
+              new vscode.TestMessage(
+                'No Mojo SDK found. Configure `mojo.sdk.path` or install Mojo.',
+              ),
+            );
+          }
+        }
+        return;
       }
 
-      // The predecessor doc tests are implicit-dependencies, and will be run
-      // automatically.
-
-      // The predecessor doc tests are implicit-dependencies, and will be run
-      // automatically.
-      const dependencies: vscode.TestItem[] = [];
-
-      for (let i = 0; i < childIdx; ++i) {
-        dependencies.push(test.children.get(test.id + '::' + i.toString())!);
+      for (const entry of testsByFile.values()) {
+        if (token.isCancellationRequested) {
+          break;
+        }
+        await this.executeFileTests(run, sdk, entry, token);
       }
-      testPromises.push(
-        this.executeTest(
-          run,
-          test.children.get(test.id + '::' + childIdx.toString())!,
-          dependencies,
-        ),
-      );
+    } finally {
+      run.end();
     }
-
-    // Process the unit tests collected so far.
-    unitTests.forEach(async (test) => {
-      if (!token.isCancellationRequested) {
-        testPromises.push(this.executeTest(run, test));
-      }
-    });
-
-    // Wait for the tests to finish executing.
-    await Promise.all(testPromises);
-    run.end();
   }
 
-  /**
-   * Execute the given test, updating its status (and the status of its
-   * dependencies) as we go.
-   */
-  async executeTest(
+  private async debugTestFile(uri: vscode.Uri, onlyTestNames: string[]) {
+    const doc = vscode.workspace.textDocuments.find(
+      (d) => d.uri.toString() === uri.toString(),
+    );
+    if (doc?.isDirty) {
+      await doc.save();
+    }
+
+    const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
+    const includeDirs = config.get<string[]>(
+      'lsp.includeDirs',
+      workspaceFolder,
+      [],
+    );
+    const buildArgs: string[] = [];
+    for (const dir of includeDirs) {
+      buildArgs.push('-I', dir);
+    }
+
+    const args = onlyTestNames.length > 0 ? ['--only', ...onlyTestNames] : [];
+
+    const debugConfig: MojoDebugConfiguration = {
+      type: 'mojo-lldb',
+      name:
+        onlyTestNames.length === 1
+          ? `Mojo Test: ${onlyTestNames[0]}`
+          : `Mojo Tests: ${path.basename(uri.fsPath)}`,
+      request: 'launch',
+      mojoFile: uri.fsPath,
+      buildArgs,
+      args,
+      cwd: workspaceFolder?.uri.fsPath ?? path.dirname(uri.fsPath),
+      runInTerminal: false,
+    };
+
+    await vscode.debug.startDebugging(
+      workspaceFolder,
+      debugConfig as vscode.DebugConfiguration,
+    );
+  }
+
+  private async executeFileTests(
     run: vscode.TestRun,
-    test: vscode.TestItem,
-    dependencies: vscode.TestItem[] = [],
+    sdk: SDK,
+    entry: {
+      fileItem: vscode.TestItem;
+      tests: vscode.TestItem[];
+      runAll: boolean;
+    },
+    token: vscode.CancellationToken,
   ) {
-    const allTests = [...dependencies, test];
-    for (const test of allTests) {
+    const uri = entry.fileItem.uri!;
+    const openDoc = vscode.workspace.textDocuments.find(
+      (d) => d.uri.toString() === uri.toString(),
+    );
+    if (openDoc?.isDirty) {
+      await openDoc.save();
+    }
+
+    for (const test of entry.tests) {
       run.enqueued(test);
       run.started(test);
     }
 
-    // A utility functor to mark all of the tests as errored.
-    const markAllTestsErrored = (message: string) => {
-      for (const test of allTests) {
-        run.errored(test, new vscode.TestMessage(message));
-      }
-    };
-
-    // Grab the sdk for the execution context.
-    const sdk = await this.envManager.getActiveSDK();
-    if (!sdk) {
-      this.controller.items.delete(test.uri!.fsPath);
-      return;
-    }
-
-    // Invoke the `test` subcommand of the mojo tool to discover tests in the
-    // document.
-    const workspaceFolder = vscode.workspace.getWorkspaceFolder(test.uri!);
-    const result = await this.runMojoTestCommand<MojoTestExecutionResult>(
-      sdk,
-      test.id,
+    const workspaceFolder = vscode.workspace.getWorkspaceFolder(uri);
+    const includeDirs = config.get<string[]>(
+      'lsp.includeDirs',
       workspaceFolder,
-      /*args=*/ [],
-      /*withTelemetry=*/ true,
+      [],
     );
-    if (!result) {
-      markAllTestsErrored('fatal error: unable to process test execution');
+    const cliArgs: string[] = ['run'];
+    for (const dir of includeDirs) {
+      cliArgs.push('-I', dir);
+    }
+    cliArgs.push(uri.fsPath);
+    if (!entry.runAll && entry.tests.length > 0) {
+      cliArgs.push('--only', ...entry.tests.map((t) => t.label));
+    }
+
+    const cwd = workspaceFolder?.uri.fsPath ?? path.dirname(uri.fsPath);
+    const { exitCode, combinedOutput } = await this.execMojoTestFile(
+      sdk,
+      cliArgs,
+      cwd,
+      token,
+    );
+
+    if (token.isCancellationRequested) {
+      for (const test of entry.tests) {
+        run.skipped(test);
+      }
       return;
     }
 
-    // Build a map of the results keyed by the id of the test.
-    const resultsPerTest = new Map<string, MojoTestExecutionResult>();
-    resultsPerTest.set(result.testID, result);
-
-    for (const child of result.children ?? []) {
-      resultsPerTest.set(child.testID, child);
+    if (combinedOutput.length > 0) {
+      run.appendOutput(combinedOutput.replace(/\r?\n/g, '\r\n'));
     }
 
-    // Process the tests.
-
-    // Process the tests.
-    for (const test of allTests) {
-      const result = resultsPerTest.get(test.id);
+    const parsed = parseTestSuiteOutput(combinedOutput);
+    for (const test of entry.tests) {
+      const result = parsed.get(test.label);
       if (!result) {
-        run.errored(
-          test,
-          new vscode.TestMessage('fatal error: test not found'),
-        );
+        if (exitCode !== 0) {
+          run.errored(
+            test,
+            new vscode.TestMessage(
+              combinedOutput.trim() ||
+                `mojo run exited with code ${exitCode} before running ${test.label}`,
+            ),
+          );
+        } else {
+          run.skipped(test);
+        }
         continue;
       }
 
-      if (result.kind === 'success') {
-        run.passed(test, result.duration_ms);
-      } else if (result.kind === 'skipped') {
+      if (result.status === 'passed') {
+        run.passed(test, result.durationMs);
+      } else if (result.status === 'skipped') {
         run.skipped(test);
       } else {
-        let message = result.error;
-
-        if (result.stdErr.length > 0) {
-          message += '\n' + result.stdErr + '\n';
+        const msg = new vscode.TestMessage(
+          result.message || `Test '${test.label}' failed.`,
+        );
+        if (result.location) {
+          msg.location = new vscode.Location(
+            vscode.Uri.file(result.location.filePath),
+            new vscode.Position(result.location.line, result.location.column),
+          );
         }
-
-        // TODO: We only add stdout right now because we don't have a nice
-        // way of printing exceptions to stderr.
-
-        // TODO: We only add stdout right now because we don't have a nice
-        // way of printing exceptions to stderr.
-
-        // TODO: We only add stdout right now because we don't have a nice
-        // way of printing exceptions to stderr.
-        if (result.stdOut.length > 0) {
-          message += '\n' + result.stdOut + '\n';
-        }
-
-        run.failed(test, [new vscode.TestMessage(message)], result.duration_ms);
+        run.failed(test, msg, result.durationMs);
       }
     }
   }
 
-  /**
-   * Invoke the `test` subcommand of the mojo tool with the given
-   * arguments. Returns the json output of running the command.
-   */
-  async runMojoTestCommand<Result>(
+  private execMojoTestFile(
     sdk: SDK,
-    testId: string,
-    workspaceFolder: Optional<vscode.WorkspaceFolder>,
-    args: string[] = [],
-    withTelemetry: boolean,
-  ): Promise<Optional<Result>> {
-    // Grab any additional include directories from the workspace settings.
-    const includeDirs =
-      config.get<Optional<string[]>>('lsp.includeDirs', workspaceFolder) || [];
-
-    for (const includeDir of includeDirs) {
-      args.push('-I', includeDir);
-    }
-
-    const env = sdk.getProcessEnv(withTelemetry);
-    const logger = this.logger;
-
-    return new Promise<Optional<Result>>(function (resolve, _reject) {
-      execFile(
+    args: string[],
+    cwd: string,
+    token: vscode.CancellationToken,
+  ): Promise<{ exitCode: number; combinedOutput: string }> {
+    return new Promise((resolve) => {
+      const child = execFile(
         sdk.mojoPath,
-        ['test', '--diagnostic-format', 'json', testId, ...args],
-        { env },
-        (_error, stdout, _stderr) => {
-          // Parse the json output from the stdout.
-          try {
-            resolve(JSON.parse(stdout));
-          } catch (e) {
-            logger.error(
-              `Received invalid JSON response from mojo CLI\n${stdout}`,
-            );
-            resolve(undefined);
-          }
+        args,
+        {
+          cwd,
+          env: { ...process.env, ...sdk.getProcessEnv() },
+          maxBuffer: 10 * 1024 * 1024,
+        },
+        (error, stdout, stderr) => {
+          const exitCode = error
+            ? typeof error.code === 'number'
+              ? error.code
+              : 1
+            : 0;
+          const combinedOutput = [stdout, stderr].filter(Boolean).join('\n');
+          this.logger.debug(
+            `Test run '${args.join(' ')}' exited with ${exitCode}`,
+          );
+          resolve({ exitCode, combinedOutput });
         },
       );
+
+      const cancelSub = token.onCancellationRequested(() => {
+        child.kill();
+        cancelSub.dispose();
+      });
+      child.on('exit', () => cancelSub.dispose());
     });
-  }
-
-  /**
-   * Process the given document for tests.
-   */
-  async discoverTestsInDocument(document: vscode.TextDocument) {
-    if (document.languageId !== 'mojo' || document.isDirty) {
-      return;
-    }
-
-    this.logger.debug(`Discovering tests in ${document.uri}`);
-
-    // Invoke the mojo tool to discover tests in the document.
-    // We use 'hideRepeatedErrors' because this action is automated.
-    const sdk = await this.envManager.getActiveSDK();
-    if (!sdk) {
-      this.controller.items.delete(document.uri.fsPath);
-      this.logger.debug(`No SDK present, clearing tests for ${document.uri}`);
-      return;
-    }
-
-    // Invoke the `test` subcommand of the mojo tool to discover tests in the
-    // document.
-    const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri);
-    const mojoTestSuite = await this.runMojoTestCommand<MojoTest>(
-      sdk,
-      document.uri.fsPath,
-      workspaceFolder,
-      ['--co'],
-      /*withTelemetry=*/ false,
-    );
-    if (!mojoTestSuite || !mojoTestSuite.children) {
-      this.controller.items.delete(document.uri.fsPath);
-      return;
-    }
-
-    // Create a new test suite for the file if necessary.
-    let file = this.controller.items.get(document.uri.fsPath);
-    if (!file) {
-      file = this.controller.createTestItem(
-        document.uri.fsPath,
-        document.uri.fsPath.split(path.sep).pop()!,
-        document.uri,
-      );
-      this.controller.items.add(file);
-    }
-
-    // Add the tests to the file.
-    this.populateTests(mojoTestSuite, file, document);
-  }
-
-  /**
-   * Recursively populate the tests in the given mojo test suite.
-   */
-  populateTests(
-    parent: MojoTest,
-    parentVSTest: vscode.TestItem,
-    document: vscode.TextDocument,
-  ) {
-    if (!parent.children) {
-      return;
-    }
-    const vsChildren: vscode.TestItem[] = [];
-    for (const test of parent.children) {
-      let label = test.id.substring(parent.id.length);
-      const tags: vscode.TestTag[] = [];
-      if (label.startsWith('@')) {
-        label = label.substring(1);
-      } else if (label.startsWith('::')) {
-        label = label.substring(2);
-
-        // Add the proper tag if this is a doc test.
-
-        // Add the proper tag if this is a doc test.
-        if (test.id.includes('__doc__::')) {
-          tags.push(this.docTestTag);
-        } else {
-          tags.push(this.unitTestTag);
-        }
-      }
-
-      const vsTest = this.controller.createTestItem(
-        test.id,
-        label,
-        document.uri,
-      );
-      if (test.location) {
-        vsTest.range = new vscode.Range(
-          new vscode.Position(
-            test.location.startLine - 1,
-            test.location.startColumn - 1,
-          ),
-          new vscode.Position(
-            test.location.endLine - 1,
-            test.location.endColumn - 1,
-          ),
-        );
-      }
-      vsTest.tags = tags;
-      this.populateTests(test, vsTest, document);
-
-      vsChildren.push(vsTest);
-    }
-    parentVSTest.children.replace(vsChildren);
   }
 }

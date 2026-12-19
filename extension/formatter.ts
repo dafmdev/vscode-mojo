@@ -12,11 +12,115 @@
 //===----------------------------------------------------------------------===//
 
 import { execFile } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { promisify } from 'util';
 import * as vscode from 'vscode';
 
 import { get } from './utils/config';
-import { PythonEnvironmentManager } from './pyenv';
+import { PythonEnvironmentManager, SDK } from './pyenv';
 import { Logger } from './logging';
+
+const execFileAsync = promisify(execFile);
+
+export type FormattingProviderMode = 'auto' | 'mojo-format' | 'mblack';
+
+function hasLineLengthArg(args: string[]): boolean {
+  return args.some(
+    (arg) =>
+      arg === '-l' ||
+      arg === '--line-length' ||
+      arg.startsWith('--line-length='),
+  );
+}
+
+function fullDocumentRange(document: vscode.TextDocument): vscode.Range {
+  return new vscode.Range(
+    document.lineAt(0).range.start,
+    document.lineAt(document.lineCount - 1).rangeIncludingLineBreak.end,
+  );
+}
+
+async function formatWithMblack(
+  mblackPath: string,
+  sdk: SDK,
+  document: vscode.TextDocument,
+  args: string[],
+  cwd: string | undefined,
+  logger: Logger,
+): Promise<vscode.TextEdit[]> {
+  return new Promise<vscode.TextEdit[]>(function (resolve, reject) {
+    const originalDocumentText = document.getText();
+    const child = execFile(
+      mblackPath,
+      ['--fast', '--preview', '--quiet', '-t', 'mojo', ...args, '-'],
+      { cwd, env: { ...process.env, ...sdk.getProcessEnv() } },
+      (error, stdout, stderr) => {
+        if (error) {
+          logger.error(`Formatting error (mblack):\n${stderr}`);
+          reject(error);
+          return;
+        }
+
+        if (originalDocumentText.length > 0 && stdout.length === 0) {
+          resolve([]);
+          return;
+        }
+
+        if (stdout === originalDocumentText) {
+          resolve([]);
+          return;
+        }
+
+        resolve([new vscode.TextEdit(fullDocumentRange(document), stdout)]);
+      },
+    );
+
+    child.stdin?.write(originalDocumentText);
+    child.stdin?.end();
+  });
+}
+
+async function formatWithMojoFormat(
+  sdk: SDK,
+  document: vscode.TextDocument,
+  args: string[],
+  cwd: string | undefined,
+  logger: Logger,
+): Promise<vscode.TextEdit[]> {
+  const originalDocumentText = document.getText();
+  const tmpDir = await fs.promises.mkdtemp(
+    path.join(os.tmpdir(), 'mojo-format-'),
+  );
+  const ext = document.fileName.endsWith('.🔥') ? '.🔥' : '.mojo';
+  const tmpFile = path.join(tmpDir, `buffer${ext}`);
+  try {
+    await fs.promises.writeFile(tmpFile, originalDocumentText, 'utf8');
+    await execFileAsync(sdk.mojoPath, ['format', '--quiet', ...args, tmpFile], {
+      cwd,
+      env: { ...process.env, ...sdk.getProcessEnv() },
+    });
+    const formatted = await fs.promises.readFile(tmpFile, 'utf8');
+    if (originalDocumentText.length > 0 && formatted.length === 0) {
+      return [];
+    }
+    if (formatted === originalDocumentText) {
+      return [];
+    }
+    return [new vscode.TextEdit(fullDocumentRange(document), formatted)];
+  } catch (err: unknown) {
+    const stderr =
+      (err as { stderr?: string }).stderr ||
+      (err instanceof Error ? err.message : String(err));
+    logger.error(`Formatting error (mojo format):\n${stderr}`);
+    throw err;
+  } finally {
+    await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {
+      // Ignore cleanup errors.
+    });
+  }
+}
 
 export function registerFormatter(
   envManager: PythonEnvironmentManager,
@@ -27,50 +131,48 @@ export function registerFormatter(
       const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri);
       const backupFolder = vscode.workspace.workspaceFolders?.[0];
       const cwd = workspaceFolder?.uri?.fsPath || backupFolder?.uri.fsPath;
-      const args = get<string[]>('formatting.args', workspaceFolder, []);
+      const configuredArgs = [
+        ...get<string[]>('formatting.args', workspaceFolder, []),
+      ];
+      const lineLength = get<number | null>(
+        'formatting.lineLength',
+        workspaceFolder,
+        null,
+      );
+      if (
+        typeof lineLength === 'number' &&
+        lineLength > 0 &&
+        !hasLineLengthArg(configuredArgs)
+      ) {
+        configuredArgs.push('--line-length', String(lineLength));
+      }
+
+      const provider = get<FormattingProviderMode>(
+        'formatting.provider',
+        workspaceFolder,
+        'auto',
+      );
 
       const sdk = await envManager.getActiveSDK();
-
       if (!sdk) {
         return [];
       }
 
-      return new Promise<vscode.TextEdit[]>(function (resolve, reject) {
-        const originalDocumentText = document.getText();
-        const process = execFile(
+      const useMblack =
+        provider === 'mblack' || (provider === 'auto' && !!sdk.mblackPath);
+
+      if (useMblack && sdk.mblackPath) {
+        return formatWithMblack(
           sdk.mblackPath,
-          ['--fast', '--preview', '--quiet', '-t', 'mojo', ...args, '-'],
-          { cwd, env: sdk.getProcessEnv() },
-          (error, stdout, stderr) => {
-            // Process any errors/warnings during formatting. These aren't all
-            // necessarily fatal, so this doesn't prevent edits from being
-            // applied.
-            if (error) {
-              logger.error(`Formatting error:\n${stderr}`);
-              reject(error);
-              return;
-            }
-
-            // Formatter returned nothing, don't try to apply any edits.
-            if (originalDocumentText.length > 0 && stdout.length === 0) {
-              resolve([]);
-              return;
-            }
-
-            // Otherwise, the formatter returned the formatted text. Update the
-            // document.
-            const documentRange = new vscode.Range(
-              document.lineAt(0).range.start,
-              document.lineAt(document.lineCount - 1).rangeIncludingLineBreak
-                .end,
-            );
-            resolve([new vscode.TextEdit(documentRange, stdout)]);
-          },
+          sdk,
+          document,
+          configuredArgs,
+          cwd,
+          logger,
         );
+      }
 
-        process.stdin?.write(originalDocumentText);
-        process.stdin?.end();
-      });
+      return formatWithMojoFormat(sdk, document, configuredArgs, cwd, logger);
     },
   });
 }

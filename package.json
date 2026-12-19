@@ -1,8 +1,8 @@
 {
   "name": "vscode-mojo",
   "displayName": "Mojo 🔥",
-  "description": "Mojo language support",
-  "version": "26.6.1",
+  "description": "Mojo 1.3 language support (LSP, syntax, debugging, formatting, testing, snippets, tasks)",
+  "version": "1.3.0",
   "publisher": "modular-mojotools",
   "icon": "icon.png",
   "type": "commonjs",
@@ -12,7 +12,9 @@
   "categories": [
     "Programming Languages",
     "Formatters",
-    "Debuggers"
+    "Debuggers",
+    "Snippets",
+    "Testing"
   ],
   "keywords": [
     "mojo",
@@ -119,6 +121,48 @@
         }
       }
     ],
+    "snippets": [
+      {
+        "language": "mojo",
+        "path": "./snippets/mojo.json"
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "mojo",
+        "required": [
+          "command"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "run",
+              "build",
+              "precompile",
+              "format",
+              "doc"
+            ],
+            "description": "The Mojo CLI subcommand to execute."
+          },
+          "file": {
+            "type": "string",
+            "description": "Target Mojo source file or package directory."
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Additional arguments passed to the Mojo subcommand."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "Working directory for the task."
+          }
+        }
+      }
+    ],
     "semanticTokenScopes": [
       {
         "scopes": {
@@ -128,6 +172,24 @@
         }
       }
     ],
+    "configurationDefaults": {
+      "[mojo]": {
+        "editor.quickSuggestions": {
+          "other": "on",
+          "comments": "off",
+          "strings": "on"
+        },
+        "editor.quickSuggestionsDelay": 10,
+        "editor.suggestOnTriggerCharacters": true,
+        "editor.acceptSuggestionOnCommitCharacter": true,
+        "editor.parameterHints.enabled": true,
+        "editor.semanticHighlighting.enabled": true,
+        "editor.inlayHints.enabled": "on",
+        "editor.defaultFormatter": "modular-mojotools.vscode-mojo",
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true
+      }
+    },
     "configuration": {
       "type": "object",
       "title": "Mojo",
@@ -161,10 +223,85 @@
           "default": false,
           "description": "Suppress warnings and errors in docstring."
         },
+        "mojo.lsp.checkDocstrings": {
+          "scope": "window",
+          "type": "boolean",
+          "default": false,
+          "description": "Pass `--check-docstrings` to `mojo-lsp-server` to parse and type-check code blocks inside docstrings."
+        },
+        "mojo.lsp.logLevel": {
+          "scope": "window",
+          "type": "string",
+          "default": "info",
+          "enum": [
+            "error",
+            "info",
+            "verbose"
+          ],
+          "description": "Verbosity of log messages written by `mojo-lsp-server`."
+        },
+        "mojo.lsp.extraArgs": {
+          "scope": "window",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "description": "Additional CLI arguments passed to `mojo-lsp-server`."
+        },
+        "mojo.formatting.provider": {
+          "scope": "resource",
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "mojo-format",
+            "mblack"
+          ],
+          "enumDescriptions": [
+            "Use mblack if present in the SDK, otherwise fall back to `mojo format`.",
+            "Always format using `mojo format`.",
+            "Always format using `mblack`."
+          ],
+          "description": "Formatter backend used for Mojo documents."
+        },
+        "mojo.formatting.lineLength": {
+          "scope": "resource",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null,
+          "description": "Maximum line length passed to the Mojo formatter (`--line-length`). Leave null to use the formatter's default (80)."
+        },
         "mojo.formatting.args": {
           "scope": "resource",
           "type": "array",
           "description": "Arguments passed in. Each argument is a separate item in the array."
+        },
+        "mojo.codeLens.enabled": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": true,
+          "description": "Show inline Run/Debug CodeLens actions above `def main()` and `def test_*()` functions."
+        },
+        "mojo.completion.addCallParentheses": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically insert call parentheses `()` and trigger parameter hints when accepting a function or method completion (inspired by rust-analyzer)."
+        },
+        "mojo.completion.postfix.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": true,
+          "description": "Enable rust-analyzer-style postfix completions (e.g. `expr.print`, `expr.var`, `expr.match`, `expr.guard`, `expr.if`, `expr.for`, `expr.return`, `expr.dbg`, `expr.move`)."
+        },
+        "mojo.completion.contextual.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": true,
+          "description": "Enable automatic contextual completions for Mojo 1.3 decorators (`@...`), dunder methods (`def __...`), parameter conventions, and keywords as you type."
         },
         "mojo.run.focusOnTerminalAfterLaunch": {
           "scope": "resource",
@@ -242,6 +379,12 @@
       },
       {
         "category": "Mojo",
+        "command": "mojo.file.build",
+        "icon": "$(tools)",
+        "title": "Build Mojo File"
+      },
+      {
+        "category": "Mojo",
         "command": "mojo.file.debug",
         "icon": "$(debug-alt)",
         "title": "Debug Mojo File"
@@ -257,6 +400,42 @@
         "command": "mojo.file.set-args",
         "icon": "$(settings-gear)",
         "title": "Configure Build and Run Args"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.package.precompile",
+        "icon": "$(package)",
+        "title": "Precompile Package"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.doc.generate",
+        "icon": "$(book)",
+        "title": "Generate Documentation (mojo doc)"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.repl.open",
+        "icon": "$(terminal)",
+        "title": "Open Mojo REPL"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.cache.clear",
+        "icon": "$(trash)",
+        "title": "Clear Compile Cache"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.test.runSingle",
+        "icon": "$(beaker)",
+        "title": "Run Test"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.test.debugSingle",
+        "icon": "$(debug-alt)",
+        "title": "Debug Test"
       },
       {
         "category": "Mojo",
@@ -284,6 +463,10 @@
           "when": "resourceLangId == mojo && !virtualWorkspace && shellExecutionSupported"
         },
         {
+          "command": "mojo.file.build",
+          "when": "resourceLangId == mojo && !virtualWorkspace && shellExecutionSupported"
+        },
+        {
           "command": "mojo.file.debug",
           "when": "resourceLangId == mojo && !virtualWorkspace"
         },
@@ -294,12 +477,29 @@
         {
           "command": "mojo.file.set-args",
           "when": "resourceLangId == mojo && !virtualWorkspace && shellExecutionSupported"
+        },
+        {
+          "command": "mojo.doc.generate",
+          "when": "resourceLangId == mojo && !virtualWorkspace && shellExecutionSupported"
+        },
+        {
+          "command": "mojo.test.runSingle",
+          "when": "false"
+        },
+        {
+          "command": "mojo.test.debugSingle",
+          "when": "false"
         }
       ],
       "explorer/context/mojo": [
         {
           "command": "mojo.file.run",
           "group": "1_run@1",
+          "when": "resourceLangId == mojo && !virtualWorkspace && shellExecutionSupported"
+        },
+        {
+          "command": "mojo.file.build",
+          "group": "1_run@2",
           "when": "resourceLangId == mojo && !virtualWorkspace && shellExecutionSupported"
         },
         {
@@ -313,8 +513,18 @@
           "when": "resourceLangId == mojo && !virtualWorkspace && shellExecutionSupported"
         },
         {
+          "command": "mojo.doc.generate",
+          "group": "3_tools@1",
+          "when": "resourceLangId == mojo && !virtualWorkspace && shellExecutionSupported"
+        },
+        {
+          "command": "mojo.package.precompile",
+          "group": "3_tools@2",
+          "when": "explorerResourceIsFolder && !virtualWorkspace && shellExecutionSupported"
+        },
+        {
           "command": "mojo.file.set-args",
-          "group": "3_settings@1",
+          "group": "4_settings@1",
           "when": "resourceLangId == mojo && !virtualWorkspace && shellExecutionSupported"
         }
       ],
@@ -325,13 +535,18 @@
           "when": "resourceLangId == mojo && !isInDiffEditor && !virtualWorkspace && shellExecutionSupported"
         },
         {
-          "command": "mojo.file.debug",
+          "command": "mojo.file.build",
           "group": "navigation@2",
+          "when": "resourceLangId == mojo && !isInDiffEditor && !virtualWorkspace && shellExecutionSupported"
+        },
+        {
+          "command": "mojo.file.debug",
+          "group": "navigation@3",
           "when": "resourceLangId == mojo && !isInDiffEditor && !virtualWorkspace"
         },
         {
           "command": "mojo.file.debug-in-terminal",
-          "group": "navigation@3",
+          "group": "navigation@4",
           "when": "resourceLangId == mojo && !isInDiffEditor && !virtualWorkspace && shellExecutionSupported"
         },
         {

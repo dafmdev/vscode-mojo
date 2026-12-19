@@ -16,6 +16,10 @@ import * as vscodelc from 'vscode-languageclient/node';
 
 import * as config from '../utils/config';
 import { CrashCapObserver } from './crashCapObserver';
+import {
+  extractSignatureFromMojoDoc,
+  shouldAddCallParentheses,
+} from './completionHelpers';
 import { DisposableContext } from '../utils/disposableContext';
 import { Subject } from 'rxjs';
 import { Logger } from '../logging';
@@ -87,6 +91,24 @@ export class MojoLSPManager extends DisposableContext {
       }),
     );
 
+    this.pushSubscription(
+      vscode.commands.registerTextEditorCommand(
+        'mojo.lsp.dumpParsedIR',
+        async (textEditor) => {
+          if (!this.lspClient) {
+            vscode.window.showWarningMessage(
+              'Mojo LSP server is not currently running.',
+            );
+            return;
+          }
+
+          await this.lspClient.sendNotification('mojo/emitParsedIR', {
+            uri: textEditor.document.uri.toString(),
+          });
+        },
+      ),
+    );
+
     if (
       this.extensionContext.extensionMode == vscode.ExtensionMode.Development ||
       this.extensionContext.extensionMode == vscode.ExtensionMode.Test
@@ -103,21 +125,6 @@ export class MojoLSPManager extends DisposableContext {
           this.lspClient = undefined;
           await this.activate();
         }),
-      );
-
-      this.pushSubscription(
-        vscode.commands.registerTextEditorCommand(
-          'mojo.lsp.dumpParsedIR',
-          async (textEditor) => {
-            if (!this.lspClient) {
-              return;
-            }
-
-            await this.lspClient.sendNotification('mojo/emitParsedIR', {
-              uri: textEditor.document.uri.toString(),
-            });
-          },
-        ),
       );
     }
 
@@ -203,6 +210,39 @@ export class MojoLSPManager extends DisposableContext {
         vscode.commands.executeCommand('mojo.lsp.restart');
       }),
     );
+
+    this.pushSubscription(
+      vscode.workspace.onDidChangeConfiguration(async (event) => {
+        const lspConfigChanged =
+          event.affectsConfiguration('mojo.lsp.includeDirs') ||
+          event.affectsConfiguration('mojo.lsp.checkDocstrings') ||
+          event.affectsConfiguration('mojo.lsp.logLevel') ||
+          event.affectsConfiguration('mojo.lsp.extraArgs');
+        if (!lspConfigChanged || !this.lspClient) {
+          return;
+        }
+        const action = config.get<string>(
+          'onSettingsChanged',
+          undefined,
+          'prompt',
+        );
+        if (action === 'ignore') {
+          return;
+        }
+        if (action === 'restart') {
+          await vscode.commands.executeCommand('mojo.lsp.restart');
+          return;
+        }
+        const choice = await vscode.window.showInformationMessage(
+          'Mojo LSP settings changed. Restart the Mojo LSP server to apply?',
+          'Restart LSP',
+          'Ignore',
+        );
+        if (choice === 'Restart LSP') {
+          await vscode.commands.executeCommand('mojo.lsp.restart');
+        }
+      }),
+    );
   }
 
   async tryStartLanguageClient(doc: vscode.TextDocument): Promise<void> {
@@ -272,6 +312,33 @@ export class MojoLSPManager extends DisposableContext {
       serverArgs.push('-I', includeDir);
     }
 
+    const checkDocstrings = config.get<boolean>(
+      'lsp.checkDocstrings',
+      /*workspaceFolder=*/ undefined,
+      false,
+    );
+    if (checkDocstrings) {
+      serverArgs.push('--check-docstrings');
+    }
+
+    const logLevel = config.get<string>(
+      'lsp.logLevel',
+      /*workspaceFolder=*/ undefined,
+      'info',
+    );
+    if (logLevel && ['error', 'info', 'verbose'].includes(logLevel)) {
+      serverArgs.push(`--log=${logLevel}`);
+    }
+
+    const extraArgs = config.get<string[]>(
+      'lsp.extraArgs',
+      /*workspaceFolder=*/ undefined,
+      [],
+    );
+    if (extraArgs.length > 0) {
+      serverArgs.push(...extraArgs);
+    }
+
     if (this.attachDebugger) {
       serverArgs.push('--attach-debugger-on-startup');
     }
@@ -334,6 +401,69 @@ export class MojoLSPManager extends DisposableContext {
         } else {
           return next(method, param);
         }
+      },
+      async provideCompletionItem(document, position, context, token, next) {
+        const result = await next(document, position, context, token);
+        if (!result) {
+          return result;
+        }
+
+        const items = Array.isArray(result) ? result : result.items;
+        const workspaceFolder = vscode.workspace.getWorkspaceFolder(
+          document.uri,
+        );
+        const addCallParens = config.get<boolean>(
+          'completion.addCallParentheses',
+          workspaceFolder,
+          true,
+        );
+        const lineText = document.lineAt(position.line).text;
+        const canAddParens =
+          addCallParens &&
+          shouldAddCallParentheses(lineText, position.character);
+
+        for (const item of items) {
+          const docString =
+            typeof item.documentation === 'string'
+              ? item.documentation
+              : item.documentation?.value;
+
+          const extracted = docString
+            ? extractSignatureFromMojoDoc(docString)
+            : undefined;
+
+          if (!item.detail && extracted) {
+            item.detail = extracted.detail;
+          }
+
+          const isCallable =
+            item.kind === vscode.CompletionItemKind.Function ||
+            item.kind === vscode.CompletionItemKind.Method;
+
+          if (
+            canAddParens &&
+            isCallable &&
+            item.insertText === undefined &&
+            item.textEdit === undefined
+          ) {
+            const label =
+              typeof item.label === 'string' ? item.label : item.label.label;
+            // Don't wrap dunder names or already-parenthesized labels.
+            if (!label.includes('(') && !label.startsWith('__')) {
+              if (extracted && !extracted.hasArgs) {
+                item.insertText = new vscode.SnippetString(`${label}()$0`);
+              } else {
+                item.insertText = new vscode.SnippetString(`${label}($0)`);
+                item.command = {
+                  command: 'editor.action.triggerParameterHints',
+                  title: 'Trigger Parameter Hints',
+                };
+              }
+            }
+          }
+        }
+
+        return result;
       },
       async handleDiagnostics(uri, diagnostics, next) {
         if (

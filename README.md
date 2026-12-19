@@ -8,14 +8,15 @@ This VS Code extension from the Modular team adds support for the
 
 ## Features
 
-- Syntax highlighting for `.mojo` files
-- Code completion
-- Code diagnostics and quick fixes
-- Full LSP experience for doc string code blocks
-- Go to symbol
-- API docs on hover
-- Code formatting
-- Run Mojo file
+- Full Mojo 1.3 syntax highlighting (`.mojo` and `.🔥` files), including `enum`, `union`, `guard`, `match`/`case`, `comptime`, `where`, `deinit`, `t"..."` strings, and generic type parameters
+- Code completion, diagnostics, quick fixes, go to symbol, signature help, and API docs on hover via `mojo-lsp-server`
+- Full LSP experience for docstring code blocks (`mojo.lsp.checkDocstrings`)
+- Mojo 1.3 code snippets
+- Code formatting (`mblack` or `mojo format` with configurable line length)
+- Built-in Test Explorer for `std.testing.TestSuite` (Run & Debug individual tests or whole suites)
+- Inline CodeLens actions on `def main()` and `def test_*()` functions
+- VS Code Tasks (`type: "mojo"`) and CLI commands (Run, Build, Debug, Precompile, Docs, REPL, Clear Cache)
+- Automatic SDK discovery across `mojo.sdk.path`, `.derived/`, `.pixi`, `.venv`/`venv`, Python extension environments, `uv tool`, and `PATH`
 
 ## Get started
 
@@ -35,9 +36,10 @@ The extension resolves the active SDK in this priority order:
 1. **`mojo.sdk.path` setting** — if set, the extension uses this path as an
    explicit override and does not fall back to auto-detection. See below.
 2. **Monorepo SDK** — a `.derived/` directory in the open workspace folder.
-3. **Python environment** — discovered via the [Python extension for VS
-   Code](https://marketplace.visualstudio.com/items?itemName=ms-python.python),
-   used to locate SDKs installed in pixi or wheel-based environments.
+3. **Workspace environment** — `.pixi/envs/*`, `.venv/`, or `venv/` containing `bin/mojo` (controlled by `mojo.preferWorkspaceEnv`).
+4. **Python environment** — discovered via the [Python extension for VS
+   Code](https://marketplace.visualstudio.com/items?itemName=ms-python.python).
+5. **Global Mojo installation** — `uv tool install mojo` (`~/.local/share/uv/tools/mojo`) or any `mojo` executable found on `PATH`.
 
 If the Python extension is not installed, the status bar will prompt you to
 install it; clicking the prompt opens it in the marketplace.
@@ -87,8 +89,14 @@ guide](https://docs.modular.com/mojo/tools/debugging).
 
 ## Code completion
 
-To trigger a completion press `ctrl + space`, pressing `ctrl + space` again will
-bring up doc hints:
+Auto-completion triggers automatically as you type (including inside `t"..."` template strings, after `.` for members and postfix expansions, after `@` for Mojo decorators, and on `def __` for dunder methods) — no `Ctrl+Space` required.
+
+Inspired by `rust-analyzer`, the extension also provides:
+- **Inline signatures & automatic call parentheses** (`mojo.completion.addCallParentheses`): automatically displays function/method signatures in the suggestion list, appends `()` / `($0)`, and opens parameter hints.
+- **Postfix completions** (`mojo.completion.postfix.enable`): type `.print`, `.dbg`, `.var`, `.if`, `.not`, `.while`, `.for`, `.match`, `.guard`, `.return`, or `.move` after any expression to wrap it cleanly.
+- **Contextual Mojo 1.3 completions** (`mojo.completion.contextual.enable`): decorators (`@fieldwise_init`, `@explicit_destroy`, `@always_inline`, etc.), lifecycle dunders (`__init__`, `__copyinit__`, `__moveinit__`, `__deinit__`), and parameter conventions (`imm`, `mut`, `var`, `out`, `ref`, `deinit`).
+
+You can still invoke completions manually at any time with `ctrl + space` (pressing it again expands doc hints).
 
 ![completion](https://github.com/modular/mojo/assets/77730378/51af7c47-8c39-449b-a759-8351c543208a)
 

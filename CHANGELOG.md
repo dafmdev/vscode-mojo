@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 This changelog relates to the VS Code Extension for the Mojo language. Changelogs for the Mojo project can be found at: [Mojo release changelog](https://docs.modular.com/mojo/changelog)
 
+## [1.3.0] - 2026-12-19
+
+- Added: Full Mojo 1.3.0 syntax highlighting and language configuration support:
+  - `enum` and `union` (sum type) declarations and generic `[...]` parameters on `struct`, `trait`, `enum`, and `union`
+  - Pattern matching extensions (`match`, `case .variant(...)`, `if case`, `while case`, `guard`, `guard case ... else:`)
+  - Compile-time constructs (`comptime if`, `comptime for`, `comptime match`, `comptime assert`, `comptime var`)
+  - `where` clauses, typed error `raises ErrorType` clauses, `deinit` parameter modifier, `Self` type, `__async`/`__await`, Mojo standard library types/builtins/dunders (`__copyinit__`, `__moveinit__`, `__deinit__`, etc.), and `t"..."` template strings
+- Added: Comprehensive Mojo 1.3 code snippets (`snippets/mojo.json`)
+- Added: Global Mojo SDK discovery fallback for `uv tool install mojo`, `venv/`, and `mojo` on `PATH` (resolving symlinks)
+- Added: LSP configuration settings (`mojo.lsp.checkDocstrings`, `mojo.lsp.logLevel`, `mojo.lsp.extraArgs`) with live restart handling via `mojo.onSettingsChanged`, and enabled `Mojo: Dump document MLIR` in production builds
+- Added: Formatter options (`mojo.formatting.provider` supporting `auto`/`mojo-format`/`mblack` and `mojo.formatting.lineLength`) with automatic fallback to `mojo format`
+- Added: VS Code Test Explorer integration for Mojo 1.2/1.3 `std.testing.TestSuite` (supporting `--only`, Run & Debug profiles, and inline assertion failure locations)
+- Added: Inline CodeLens actions (`Run` / `Debug` on `def main`, `Run Test` / `Debug Test` on `def test_*`), configurable via `mojo.codeLens.enabled`
+- Added: VS Code Task Provider (`type: "mojo"`) and CLI commands (`Mojo: Build Mojo File`, `Mojo: Precompile Package`, `Mojo: Generate Documentation`, `Mojo: Open Mojo REPL`, `Mojo: Clear Compile Cache`)
+- Added: Automatic IntelliSense while typing (inspired by `rust-analyzer`), no `Ctrl+Space` required:
+  - Language defaults (`configurationDefaults["[mojo]"]`) enabling `editor.quickSuggestions` (code & `t"..."` strings), `suggestOnTriggerCharacters`, `parameterHints`, `semanticHighlighting`, and `inlayHints` out of the box, plus `wordPattern` and `indentationRules`
+  - LSP completion middleware extracting inline function/method signatures into `detail`, auto-inserting call parentheses `()` and triggering parameter hints (`mojo.completion.addCallParentheses`)
+  - Contextual auto-completions for Mojo 1.3 decorators (`@...`), lifecycle dunder methods (`def __...`), parameter conventions (`imm`/`mut`/`var`/`out`/`ref`/`deinit`), and Mojo 1.3 keywords (`mojo.completion.contextual.enable`)
+  - `rust-analyzer`-style postfix completions (`expr.print`, `expr.dbg`, `expr.var`, `expr.if`, `expr.not`, `expr.while`, `expr.for`, `expr.match`, `expr.guard`, `expr.return`, `expr.move`, configurable via `mojo.completion.postfix.enable`)
+- Added: Hierarchical DocumentSymbol provider powering Outline, Breadcrumbs, Sticky Scroll, and `Go to Symbol` (`Ctrl+Shift+O`) for `struct`, `trait`, `enum`, `union`, `case`, `def`/`fn`, `var`, and `comptime` (automatically yields if a future `mojo-lsp-server` enables `documentSymbolProvider`)
+
 ## [26.6.1] - 2026-08-03
 
 - Change: Syntax highlighting updated for recent Mojo language changes — recognizes `imm` and `__deinit__` (previously `read` and `__del__`) (#243)

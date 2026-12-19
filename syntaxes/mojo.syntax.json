@@ -109,7 +109,7 @@
       "patterns": [
         {
           "name": "storage.type.function.python",
-          "match": "\\b((async\\s+)?\\s*(def|fn))\\b"
+          "match": "\\b(((?:__)?async\\s+)?\\s*(def|fn))\\b"
         },
         {
           "name": "keyword.control.flow.python",
@@ -122,8 +122,37 @@
           "match": "\\b(?<!\\.)as\\b"
         },
         {
+          "comment": "Mojo 1.2/1.3 pattern-matching statements: `if case`, `elif case`, `while case`, `guard case`",
+          "match": "\\b(?<!\\.)(if|elif|while|guard)\\s+(case)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.control.flow.python"
+            },
+            "2": {
+              "name": "keyword.control.flow.python"
+            }
+          }
+        },
+        {
+          "comment": "Mojo 1.1+ compile-time match: `comptime match`",
+          "match": "\\b(?<!\\.)(comptime)\\s+(match)\\b",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.declaration.python"
+            },
+            "2": {
+              "name": "keyword.control.flow.python"
+            }
+          }
+        },
+        {
+          "comment": "Mojo 1.1+ compile-time control flow and declarations: `comptime if/for/assert/var`",
+          "name": "storage.modifier.declaration.python",
+          "match": "\\b(?<!\\.)comptime\\b(?=\\s+(?:if|for|assert|var)\\b)"
+        },
+        {
           "name": "keyword.control.flow.python",
-          "match": "(?x)\n  \\b(?<!\\.)(\n    async | continue | del | __disable_del | assert | break | finally | for\n    | from | elif | else | if | except | pass | raise\n    | return | try | while | with\n  )\\b\n"
+          "match": "(?x)\n  \\b(?<!\\.)(\n    (?:__)?async | continue | del | __disable_del | assert | break | finally | for\n    | from | elif | else | guard | if | except | pass | raise\n    | return | try | where | while | with\n  )\\b\n"
         },
         {
           "name": "storage.modifier.declaration.python",
@@ -131,10 +160,10 @@
         },
         {
           "name": "storage.type.class.python",
-          "match": "\\b(?<!\\.)(class|struct|trait)\\b"
+          "match": "\\b(?<!\\.)(class|struct|trait|enum|union)\\b"
         },
         {
-          "match": "(?x)\n  ^\\s*(\n    case | match\n  )(?=\\s*([-+\\w\\d(\\[{'\":#]|$))\\b\n",
+          "match": "(?x)\n  ^\\s*(\n    case | match\n  )(?=\\s*([.+\\-\\w\\d(\\[{'\":#]|$))\\b\n",
           "captures": {
             "1": {
               "name": "keyword.control.flow.python"
@@ -142,7 +171,7 @@
           }
         },
         {
-          "match": "\\b(var|let|alias|comptime) \\s*([[:alpha:]_]\\w*)\\b",
+          "match": "\\b(var|let|alias|comptime)\\s+([[:alpha:]_]\\w*)\\b",
           "captures": {
             "1": {
               "name": "storage.modifier.declaration.python"
@@ -151,6 +180,10 @@
               "name": "variable.other.python"
             }
           }
+        },
+        {
+          "name": "storage.modifier.declaration.python",
+          "match": "\\b(?<!\\.)comptime\\b"
         }
       ]
     },
@@ -425,7 +458,7 @@
       "match": "(?x)\n     <<= | >>= | //= | \\*\\*=\n    | \\+= | -= | /= | @=\n    | \\*= | %= | ~= | \\^= | &= | \\|=\n    | =(?!=)\n"
     },
     "operator": {
-      "match": "(?x)\n    \\b(?<!\\.)\n      (?:\n        (and | or | not | in | is)                         (?# 1)\n        |\n        (for | if | else | await | (?:yield(?:\\s+from)?))  (?# 2)\n      )\n    (?!\\s*:)\\b\n\n    | (<< | >> | & | \\| | \\^ | ~)                          (?# 3)\n\n    | (\\*\\* | \\* | \\+ | - | % | // | / | @)                (?# 4)\n\n    | (!= | == | >= | <= | < | >)                          (?# 5)\n\n    | (:=)                                                 (?# 6)\n",
+      "match": "(?x)\n    \\b(?<!\\.)\n      (?:\n        (and | or | not | in | is)                               (?# 1)\n        |\n        (for | if | else | (?:__)?await | (?:yield(?:\\s+from)?)) (?# 2)\n      )\n    (?!\\s*:)\\b\n\n    | (<< | >> | & | \\| | \\^ | ~)                                (?# 3)\n\n    | (\\*\\* | \\* | \\+ | - | % | // | / | @)                      (?# 4)\n\n    | (!= | == | >= | <= | < | >)                                (?# 5)\n\n    | (:=)                                                       (?# 6)\n",
       "captures": {
         "1": {
           "name": "keyword.operator.logical.python"
@@ -861,7 +894,7 @@
       "patterns": [
         {
           "name": "meta.class.python",
-          "begin": "(?x)\n  \\s*(class|struct|trait)\\s+\n    (?=\n      [[:alpha:]_]\\w* \\s* (:|\\()\n    )\n",
+          "begin": "(?x)\n  \\s*(class|struct|trait|enum|union)\\s+\n    (?=\n      [[:alpha:]_]\\w* \\s* (:|\\(|\\[|\\bwhere\\b)\n    )\n",
           "end": "(:)",
           "beginCaptures": {
             "1": {
@@ -875,12 +908,33 @@
           },
           "patterns": [
             {
-              "include": "#class-name"
+              "include": "#where-clause"
+            },
+            {
+              "include": "#meta_parameters"
             },
             {
               "include": "#class-inheritance"
+            },
+            {
+              "include": "#class-name"
             }
           ]
+        }
+      ]
+    },
+    "where-clause": {
+      "name": "meta.where-clause.mojo",
+      "begin": "\\b(where)\\b",
+      "end": "(?=:)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.python"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#expression"
         }
       ]
     },
@@ -1025,7 +1079,7 @@
           "patterns": [
             {
               "name": "storage.modifier",
-              "match": "\\b(var|imm|mut|out|ref)\\b"
+              "match": "\\b(var|imm|mut|out|ref|deinit)\\b"
             },
             {
               "name": "keyword.operator.positional.parameter.python",
@@ -1123,7 +1177,7 @@
     },
     "function-declaration": {
       "name": "meta.function.python",
-      "begin": "(?x)\n  \\s*\n  (?:\\b(async) \\s+)? \\b(def|fn)\\s+\n    (?=\n      [[:alpha:]_][[:word:]]* \\s* [\\(\\[]\n    )\n",
+      "begin": "(?x)\n  \\s*\n  (?:\\b((?:__)?async) \\s+)? \\b(def|fn)\\s+\n    (?=\n      [[:alpha:]_][[:word:]]* \\s* [\\(\\[]\n    )\n",
       "end": "(:|(?=[#'\"\\n]))",
       "beginCaptures": {
         "1": {
@@ -1139,6 +1193,12 @@
         }
       },
       "patterns": [
+        {
+          "include": "#where-clause"
+        },
+        {
+          "include": "#raises-clause"
+        },
         {
           "include": "#function-modifier"
         },
@@ -1159,6 +1219,21 @@
         }
       ]
     },
+    "raises-clause": {
+      "name": "meta.raises-clause.mojo",
+      "begin": "\\b(raises)\\b",
+      "end": "(?=->|:|\\bwhere\\b|\\n|$)",
+      "beginCaptures": {
+        "1": {
+          "name": "storage.modifier"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#expression"
+        }
+      ]
+    },
     "function-def-name": {
       "patterns": [
         {
@@ -1175,7 +1250,7 @@
     },
     "function-modifier": {
       "name": "storage.modifier",
-      "match": "\\b(raises|capturing)\\b"
+      "match": "\\b(raises|capturing|escaping|thin)\\b"
     },
     "parameters": {
       "name": "meta.function.parameters.python",
@@ -1194,7 +1269,7 @@
       "patterns": [
         {
           "name": "storage.modifier",
-          "match": "\\b(var|imm|mut|out|ref)\\b"
+          "match": "\\b(var|imm|mut|out|ref|deinit)\\b"
         },
         {
           "name": "keyword.operator.positional.parameter.python",
@@ -1344,13 +1419,17 @@
     },
     "return-annotation": {
       "begin": "(->)",
-      "end": "(?=:)",
+      "end": "(?=:|\\bwhere\\b)",
       "beginCaptures": {
         "1": {
           "name": "punctuation.separator.annotation.result.python"
         }
       },
       "patterns": [
+        {
+          "name": "storage.modifier",
+          "match": "\\b(ref|mut|imm|var)\\b"
+        },
         {
           "include": "#expression"
         }
@@ -1639,7 +1718,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.python",
-          "match": "(?x)\n  (?<!\\.) \\b(\n    __import__ | abs | aiter | all | any | anext | ascii | bin\n    | breakpoint | callable | chr | compile | copyright | credits\n    | delattr | dir | divmod | enumerate | eval | exec | exit\n    | filter | format | getattr | globals | hasattr | hash | help\n    | hex | id | input | isinstance | issubclass | iter | len\n    | license | locals | map | max | memoryview | min | next\n    | oct | open | ord | pow | print | quit | range | reload | repr\n    | reversed | round | setattr | sorted | sum | vars | zip\n  )\\b\n"
+          "match": "(?x)\n  (?<!\\.) \\b(\n    __import__ | abs | aiter | all | any | anext | ascii | bin\n    | breakpoint | callable | chr | compile | copyright | credits\n    | delattr | dir | divmod | enumerate | eval | exec | exit\n    | filter | format | getattr | globals | hasattr | hash | help\n    | hex | id | input | isinstance | issubclass | iter | len\n    | license | locals | map | max | memoryview | min | next\n    | oct | open | ord | pow | print | quit | range | reload | repr\n    | reversed | round | setattr | sorted | sum | vars | zip\n    | abort | align_of | bitcast | conforms_to | constrained\n    | debug_assert | is_compile_time | materialize | origin_of\n    | rebind | size_of | swap | type_of\n  )\\b\n"
         },
         {
           "name": "variable.legacy.builtin.python",
@@ -1649,11 +1728,11 @@
     },
     "builtin-types": {
       "name": "support.type.python",
-      "match": "(?x)\n  (?<!\\.) \\b(\n    __mlir_attr | __mlir_op | __mlir_type | bool | bytearray | bytes | classmethod | complex | dict\n    | float | frozenset | int | SIMD | list | object | property\n    | set | slice | staticmethod | always_inline | capturing | parameter | throws | escaping | str | tuple | type\n\n    (?# Although 'super' is not a type, it's related to types,\n        and is special enough to be highlighted differently from\n        other built-ins)\n    | super\n  )\\b\n"
+      "match": "(?x)\n  (?<!\\.) \\b(\n    __mlir_attr | __mlir_op | __mlir_type | bool | bytearray | bytes | classmethod | complex | dict\n    | float | frozenset | int | SIMD | list | object | property\n    | set | slice | staticmethod | always_inline | capturing | parameter | throws | escaping | str | tuple | type\n    | Int | UInt | Int8 | Int16 | Int32 | Int64 | UInt8 | UInt16 | UInt32 | UInt64\n    | Float16 | Float32 | Float64 | BFloat16 | Bool | Scalar | DType\n    | String | StringLiteral | StringSlice | TString | NoneType | Error\n    | List | Dict | Set | Tuple | Optional | Variant | Slice | Span\n    | Pointer | UnsafePointer | OpaquePointer | Origin | ImmutOrigin | MutOrigin | AnyOrigin | StaticConstantOrigin\n    | AnyType | Copyable | Movable | ImplicitlyCopyable | ImplicitlyDestructible | TriviallyRegisterPassable\n    | Writable | Stringable | Representable | Equatable | Comparable | Hashable | Sized | Boolable | Intable | Indexer\n    | Iterable | Iterator | EnumLike\n\n    (?# Although 'super' is not a type, it's related to types,\n        and is special enough to be highlighted differently from\n        other built-ins)\n    | super\n  )\\b\n"
     },
     "magic-function-names": {
       "comment": "these methods have magic interpretation by python and are generally called\nindirectly through syntactic constructs\n",
-      "match": "(?x)\n  \\b(\n    __(?:\n      abs | add | aenter | aexit | aiter | and | anext\n      | await | bool | call | ceil | class_getitem\n      | cmp | coerce | complex | contains | copy\n      | deepcopy | deinit | delattr | delete | delitem\n      | delslice | dir | div | divmod | enter | eq\n      | exit | float | floor | floordiv | format | ge\n      | get | getattr | getattribute | getinitargs\n      | getitem | getnewargs | getslice | getstate | gt\n      | hash | hex | iadd | iand | idiv | ifloordiv |\n      | ilshift | imod | imul | index | init\n      | instancecheck | int | invert | ior | ipow\n      | irshift | isub | iter | itruediv | ixor | le\n      | len | long | lshift | lt | missing | mod | mul\n      | ne | neg | new | next | nonzero | oct | or | pos\n      | pow | radd | rand | rdiv | rdivmod | reduce\n      | reduce_ex | repr | reversed | rfloordiv |\n      | rlshift | rmod | rmul | ror | round | rpow\n      | rrshift | rshift | rsub | rtruediv | rxor | set\n      | setattr | setitem | set_name | setslice\n      | setstate | sizeof | str | sub | subclasscheck\n      | truediv | trunc | unicode | xor | matmul\n      | rmatmul | imatmul | init_subclass | set_name\n      | fspath | bytes | prepare | length_hint\n    )__\n  )\\b\n",
+      "match": "(?x)\n  \\b(\n    __(?:\n      abs | add | aenter | aexit | aiter | and | anext | as_bool\n      | await | bool | call | ceil | ceildiv | class_getitem\n      | cmp | coerce | complex | contains | copy | copyinit\n      | deepcopy | deinit | del | delattr | delete | delitem\n      | delslice | dir | div | divmod | enter | eq\n      | exit | float | floor | floordiv | format | ge\n      | get | getattr | getattribute | getinitargs\n      | getitem | getnewargs | getslice | getstate | gt\n      | has_next | hash | hex | iadd | iand | idiv | ifloordiv |\n      | ilshift | imod | imul | index | init\n      | instancecheck | int | invert | ior | ipow\n      | irshift | is | isnot | isub | iter | itruediv | ixor | le\n      | len | long | lshift | lt | merge_with | missing | mlir_index\n      | mod | moveinit | mul | ne | neg | new | next | next_ref | nonzero\n      | oct | or | pos | pow | radd | rand | rdiv | rdivmod | reduce\n      | reduce_ex | refitem | repr | reversed | rfloordiv |\n      | rlshift | rmod | rmul | ror | round | rpow\n      | rrshift | rshift | rsub | rtruediv | rxor | set\n      | setattr | setitem | set_name | setslice\n      | setstate | sizeof | str | sub | subclasscheck\n      | truediv | trunc | unicode | xor | matmul\n      | rmatmul | imatmul | init_subclass | set_name\n      | fspath | bytes | prepare | length_hint\n      | functions_in_module | source_location | type_of\n    )__\n  )\\b\n",
       "captures": {
         "1": {
           "name": "support.function.magic.python"
@@ -1662,7 +1741,7 @@
     },
     "magic-variable-names": {
       "comment": "magic variables which a class/module may have.",
-      "match": "(?x)\n  \\b(\n    __(?:\n      all | annotations | bases | builtins | class\n      | struct\n      | trait\n      | closure | code | debug | defaults | dict | doc | file | func\n      | globals | kwdefaults | match_args | members | metaclass | methods\n      | module | mro | mro_entries | name | qualname | post_init | self\n      | signature | slots | subclasses | version | weakref | wrapped\n      | classcell | spec | path | package | future | traceback\n    )__\n  )\\b\n",
+      "match": "(?x)\n  \\b(\n    __(?:\n      all | annotations | bases | builtins | class\n      | struct\n      | trait\n      | enum\n      | union\n      | closure | code | debug | defaults | dict | doc | file | func\n      | globals | kwdefaults | match_args | members | metaclass | methods\n      | module | mro | mro_entries | name | qualname | post_init | self\n      | signature | slots | subclasses | version | weakref | wrapped\n      | classcell | spec | path | package | future | traceback\n    )__\n  )\\b\n",
       "captures": {
         "1": {
           "name": "support.variable.magic.python"
@@ -1680,7 +1759,7 @@
       ]
     },
     "illegal-names": {
-      "match": "(?x)\n  \\b(?:\n    (\n      and | assert | async | await | break | class | struct | trait | continue | del | __disable_del | elif | else | except | finally | for | from | global\n      | if | in | is | (?<=\\.)lambda | lambda(?=\\s*[\\.=])\n      | nonlocal | not | or | pass | raise | return | try | while | with\n      | yield\n    ) | (def | fn | capturing | raises) | (\n      as | import\n    )\n  )\\b\n",
+      "match": "(?x)\n  \\b(?:\n    (\n      and | assert | (?:__)?async | (?:__)?await | break | class | struct | trait | enum | union | continue | del | __disable_del | elif | else | except | finally | for | from | global | guard\n      | if | in | is | (?<=\\.)lambda | lambda(?=\\s*[\\.=])\n      | nonlocal | not | or | pass | raise | return | try | where | while | with\n      | yield\n    ) | (def | fn | capturing | escaping | raises | thin) | (\n      as | import\n    )\n  )\\b\n",
       "captures": {
         "1": {
           "name": "keyword.control.flow.python"
@@ -1694,13 +1773,16 @@
       }
     },
     "special-variables": {
-      "match": "(?x)\n  \\b (?<!\\.) (?:\n    (self) | (cls)\n  )\\b\n",
+      "match": "(?x)\n  \\b (?<!\\.) (?:\n    (self) | (cls) | (Self)\n  )\\b\n",
       "captures": {
         "1": {
           "name": "variable.language.special.self.python"
         },
         "2": {
           "name": "variable.language.special.cls.python"
+        },
+        "3": {
+          "name": "support.type.python"
         }
       }
     },
@@ -3719,7 +3801,7 @@
     },
     "fstring-fnorm-quoted-single-line": {
       "name": "meta.fstring.python",
-      "begin": "(\\b[fF])([bBuU])?((['\"]))",
+      "begin": "(\\b[fFtT])([bBuU])?((['\"]))",
       "end": "(\\3)|((?<!\\\\)\\n)",
       "beginCaptures": {
         "1": {
@@ -3757,7 +3839,7 @@
     },
     "fstring-normf-quoted-single-line": {
       "name": "meta.fstring.python",
-      "begin": "(\\b[bBuU])([fF])((['\"]))",
+      "begin": "(\\b[bBuU])([fFtT])((['\"]))",
       "end": "(\\3)|((?<!\\\\)\\n)",
       "beginCaptures": {
         "1": {
@@ -3795,7 +3877,7 @@
     },
     "fstring-raw-quoted-single-line": {
       "name": "meta.fstring.python",
-      "begin": "(\\b(?:[rR][fF]|[fF][rR]))((['\"]))",
+      "begin": "(\\b(?:[rR][fFtT]|[fFtT][rR]))((['\"]))",
       "end": "(\\2)|((?<!\\\\)\\n)",
       "beginCaptures": {
         "1": {
@@ -3939,7 +4021,7 @@
     },
     "fstring-fnorm-quoted-multi-line": {
       "name": "meta.fstring.python",
-      "begin": "(\\b[fF])([bBuU])?('''|\"\"\")",
+      "begin": "(\\b[fFtT])([bBuU])?('''|\"\"\")",
       "end": "(\\3)",
       "beginCaptures": {
         "1": {
@@ -3977,7 +4059,7 @@
     },
     "fstring-normf-quoted-multi-line": {
       "name": "meta.fstring.python",
-      "begin": "(\\b[bBuU])([fF])('''|\"\"\")",
+      "begin": "(\\b[bBuU])([fFtT])('''|\"\"\")",
       "end": "(\\3)",
       "beginCaptures": {
         "1": {
@@ -4015,7 +4097,7 @@
     },
     "fstring-raw-quoted-multi-line": {
       "name": "meta.fstring.python",
-      "begin": "(\\b(?:[rR][fF]|[fF][rR]))('''|\"\"\")",
+      "begin": "(\\b(?:[rR][fFtT]|[fFtT][rR]))('''|\"\"\")",
       "end": "(\\2)",
       "beginCaptures": {
         "1": {

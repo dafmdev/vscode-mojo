@@ -33,8 +33,9 @@ interface ProcessItem extends vscode.QuickPickItem {
 async function getProcessItems(
   context: vscode.ExtensionContext,
 ): Promise<ProcessItem[]> {
-  const processes: ProcessDescriptor[] = await psList(context);
-  processes.filter((p) => p.pid !== undefined);
+  const processes: ProcessDescriptor[] = (await psList(context)).filter(
+    (p) => p.pid !== undefined,
+  );
 
   processes.sort((a, b) => {
     if (a.name === undefined) {

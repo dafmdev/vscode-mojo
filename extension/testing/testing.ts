@@ -15,6 +15,7 @@ import { execFile } from 'child_process';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import * as config from '../utils/config';
+import { substituteVariables } from '../utils/vscodeVariables';
 import { DisposableContext } from '../utils/disposableContext';
 import { Logger } from '../logging';
 import { PythonEnvironmentManager, SDK } from '../pyenv';
@@ -332,7 +333,7 @@ export class MojoTestManager extends DisposableContext {
     );
     const buildArgs: string[] = [];
     for (const dir of includeDirs) {
-      buildArgs.push('-I', dir);
+      buildArgs.push('-I', substituteVariables(dir, workspaceFolder));
     }
 
     const args = onlyTestNames.length > 0 ? ['--only', ...onlyTestNames] : [];
@@ -388,7 +389,7 @@ export class MojoTestManager extends DisposableContext {
     );
     const cliArgs: string[] = ['run'];
     for (const dir of includeDirs) {
-      cliArgs.push('-I', dir);
+      cliArgs.push('-I', substituteVariables(dir, workspaceFolder));
     }
     cliArgs.push(uri.fsPath);
     if (!entry.runAll && entry.tests.length > 0) {

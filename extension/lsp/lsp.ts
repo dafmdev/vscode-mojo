@@ -15,6 +15,7 @@ import * as vscode from 'vscode';
 import * as vscodelc from 'vscode-languageclient/node';
 
 import * as config from '../utils/config';
+import { substituteVariables } from '../utils/vscodeVariables';
 import { CrashCapObserver } from './crashCapObserver';
 import {
   extractSignatureFromMojoDoc,
@@ -307,10 +308,14 @@ export class MojoLSPManager extends DisposableContext {
   ): vscodelc.LanguageClient {
     this.logger.lsp.info('Activating language client');
 
+    const defaultWorkspaceFolder = vscode.workspace.workspaceFolders?.[0];
     const serverArgs: string[] = [];
 
     for (const includeDir of includeDirs) {
-      serverArgs.push('-I', includeDir);
+      serverArgs.push(
+        '-I',
+        substituteVariables(includeDir, defaultWorkspaceFolder),
+      );
     }
 
     const checkDocstrings = config.get<boolean>(
@@ -344,9 +349,10 @@ export class MojoLSPManager extends DisposableContext {
       serverArgs.push('--attach-debugger-on-startup');
     }
 
-    const customLspPath = config
-      .get<string>('lsp.path', /*workspaceFolder=*/ undefined, '')
-      .trim();
+    const customLspPath = substituteVariables(
+      config.get<string>('lsp.path', /*workspaceFolder=*/ undefined, '').trim(),
+      defaultWorkspaceFolder,
+    );
     const lspExecutable =
       customLspPath.length > 0 ? customLspPath : sdk.lspPath;
 
@@ -354,7 +360,10 @@ export class MojoLSPManager extends DisposableContext {
       command: lspExecutable,
       args: serverArgs,
       options: {
-        env: sdk.getProcessEnv(),
+        env: {
+          ...process.env,
+          ...sdk.getProcessEnv(),
+        },
       },
     };
 

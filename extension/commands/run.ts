@@ -18,6 +18,7 @@ import * as vscode from 'vscode';
 import { DisposableContext } from '../utils/disposableContext';
 import * as path from 'path';
 import * as config from '../utils/config';
+import { substituteVariables } from '../utils/vscodeVariables';
 import { MojoDebugConfiguration } from '../debug/debug';
 import md5 from 'md5';
 import { Optional } from '../types';
@@ -209,6 +210,9 @@ class ExecutionManager extends DisposableContext {
     const sdk = await this.envManager.getActiveSDK();
 
     if (!sdk) {
+      vscode.window.showErrorMessage(
+        'No Mojo SDK found. Please configure a Mojo environment first.',
+      );
       return;
     }
 
@@ -249,7 +253,7 @@ class ExecutionManager extends DisposableContext {
     );
     const args: string[] = [];
     for (const dir of includeDirs) {
-      args.push('-I', dir);
+      args.push('-I', substituteVariables(dir, workspaceFolder));
     }
     return args;
   }

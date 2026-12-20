@@ -334,7 +334,7 @@ export function initializeInlineLocalVariablesProvider(
 
   disposables.pushSubscription(
     vscode.languages.registerInlineValuesProvider(
-      '*',
+      'mojo',
       new InlineLocalVariablesProvider(extension, localVariablesTrackers),
     ),
   );

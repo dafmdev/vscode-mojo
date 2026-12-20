@@ -28,6 +28,7 @@ import { Memoize } from 'typescript-memoize';
 import { TelemetryReporter } from './telemetry';
 import { directoryExists, fileExists } from './utils/files';
 import * as config from './utils/config';
+import { substituteVariables } from './utils/vscodeVariables';
 const execFile = util.promisify(callbackExecFile);
 const exec = util.promisify(callbackExec);
 
@@ -675,7 +676,13 @@ export class PythonEnvironmentManager extends DisposableContext {
   /// Updates `overridePathState` as a side effect so callers can distinguish
   /// "no override set" from "override set but unusable".
   private async tryGetOverrideSDK(): Promise<SDK | undefined> {
-    const overridePath = config.get<string>('sdk.path', undefined)?.trim();
+    const rawOverridePath = config.get<string>('sdk.path', undefined)?.trim();
+    const overridePath = rawOverridePath
+      ? substituteVariables(
+          rawOverridePath,
+          vscode.workspace.workspaceFolders?.[0],
+        )
+      : undefined;
     if (!overridePath) {
       this.overridePathState = 'unset';
       return undefined;

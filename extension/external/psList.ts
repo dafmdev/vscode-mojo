@@ -123,7 +123,7 @@ const nonWindowsCall = async (options: any = {}) => {
 
   const processCmds: { [index: string]: any } = {};
   for (const line of psArgsLines) {
-    const [pid, cmds]: any = line.trim().split(' ');
+    const [pid, ...cmds]: any = line.trim().split(' ');
     processCmds[pid] = cmds.join(' ');
   }
 

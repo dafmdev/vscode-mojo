@@ -163,6 +163,24 @@
         }
       }
     ],
+    "problemMatchers": [
+      {
+        "name": "mojo",
+        "owner": "mojo",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+):(\\d+):(\\d+):\\s+(error|warning|note):\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      }
+    ],
     "semanticTokenScopes": [
       {
         "scopes": {
@@ -585,7 +603,7 @@
         "language": "d"
       },
       {
-        "language": "fortan"
+        "language": "fortran"
       },
       {
         "language": "fortran-modern"
@@ -1139,7 +1157,7 @@
               "request": "attach",
               "name": "Mojo: Attach to process with CUDA-GDB",
               "description": "Search for a process to attach CUDA-GDB to.",
-              "pid": "^\"\\${command:mojo.pickProcessToAttach}\""
+              "pid": "^\"\\${command:pickProcessToAttach}\""
             }
           }
         ],

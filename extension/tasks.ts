@@ -13,6 +13,7 @@
 
 import * as vscode from 'vscode';
 import * as config from './utils/config';
+import { substituteVariables } from './utils/vscodeVariables';
 import { PythonEnvironmentManager, SDK } from './pyenv';
 import { Optional } from './types';
 
@@ -44,7 +45,7 @@ function buildMojoTaskArgs(
       [],
     );
     for (const dir of includeDirs) {
-      args.push('-I', dir);
+      args.push('-I', substituteVariables(dir, workspaceFolder));
     }
   }
 
@@ -82,7 +83,14 @@ function createMojoTask(
     },
   });
 
-  const task = new vscode.Task(definition, scope, label, 'mojo', execution);
+  const task = new vscode.Task(
+    definition,
+    scope,
+    label,
+    'mojo',
+    execution,
+    '$mojo',
+  );
   if (group) {
     task.group = group;
   }

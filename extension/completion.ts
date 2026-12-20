@@ -428,6 +428,13 @@ export class MojoCompletionProvider implements vscode.CompletionItemProvider {
     return Array.isArray(triggers) && triggers.includes('@');
   }
 
+  private hasServerSmartCompletions(): boolean {
+    return (
+      this.getLspManager?.()?.lspClient?.initializeResult?.capabilities
+        ?.completionProvider?.resolveProvider === true
+    );
+  }
+
   provideCompletionItems(
     document: vscode.TextDocument,
     position: vscode.Position,
@@ -452,6 +459,7 @@ export class MojoCompletionProvider implements vscode.CompletionItemProvider {
       true,
     );
     const enhancedLsp = this.hasEnhancedLspServer();
+    const serverSmartCompletions = this.hasServerSmartCompletions();
 
     // 1. Decorators on `@...` (yield to LSP when enhanced mojo-lsp-server handles `@`)
     if (contextualEnabled && !enhancedLsp && isDecoratorPosition(linePrefix)) {
@@ -478,8 +486,9 @@ export class MojoCompletionProvider implements vscode.CompletionItemProvider {
       });
     }
 
-    // 2. Postfix completions on `<expr>.<partial>` (rust-analyzer style)
-    if (postfixEnabled) {
+    // 2. Postfix completions on `<expr>.<partial>` (yield when server provides
+    // native postfix completions to avoid duplicate items).
+    if (postfixEnabled && !serverSmartCompletions) {
       const target = extractPostfixTarget(linePrefix);
       if (target) {
         const deleteRange = new vscode.Range(
@@ -522,7 +531,8 @@ export class MojoCompletionProvider implements vscode.CompletionItemProvider {
     }
 
     // 3. Dunder method definitions inside a type body (`    def __...`)
-    if (isDunderDefPosition(linePrefix)) {
+    // Yield to LSP when server provides native dunder override snippets.
+    if (!serverSmartCompletions && isDunderDefPosition(linePrefix)) {
       const match = linePrefix.match(/(__?[A-Za-z_]*)$/);
       const startCol = match
         ? position.character - match[1].length
@@ -548,7 +558,8 @@ export class MojoCompletionProvider implements vscode.CompletionItemProvider {
     }
 
     // 4. Function parameter conventions (`def foo(mut ...`)
-    if (isParameterConventionPosition(linePrefix)) {
+    // Yield to LSP when server provides native convention completions.
+    if (!serverSmartCompletions && isParameterConventionPosition(linePrefix)) {
       return PARAM_CONVENTIONS.map((conv, idx) => {
         const item = new vscode.CompletionItem(
           conv.label,

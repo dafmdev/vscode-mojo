@@ -492,6 +492,16 @@
         "command": "mojo.debug.attach-to-process",
         "icon": "$(debug)",
         "title": "Attach to Process"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.navigation.parentModule",
+        "title": "Open Parent Module"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.navigation.relatedTests",
+        "title": "Go to Related Tests"
       }
     ],
     "submenus": [
@@ -531,6 +541,14 @@
         {
           "command": "mojo.doc.generate",
           "when": "resourceLangId == mojo && !virtualWorkspace && shellExecutionSupported"
+        },
+        {
+          "command": "mojo.navigation.parentModule",
+          "when": "resourceLangId == mojo"
+        },
+        {
+          "command": "mojo.navigation.relatedTests",
+          "when": "resourceLangId == mojo"
         },
         {
           "command": "mojo.test.runSingle",

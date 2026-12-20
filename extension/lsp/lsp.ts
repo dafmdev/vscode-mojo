@@ -196,6 +196,70 @@ export class MojoLSPManager extends DisposableContext {
       }),
     );
 
+    const openLocationsFromLsp = async (
+      method: string,
+      emptyMessage: string,
+    ) => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor || editor.document.languageId !== 'mojo') {
+        return;
+      }
+      if (!this.lspClient) {
+        vscode.window.showWarningMessage(
+          'Mojo Language Server is not running.',
+        );
+        return;
+      }
+      try {
+        const rawLocations = await this.lspClient.sendRequest<
+          vscodelc.Location[]
+        >(method, {
+          textDocument: { uri: editor.document.uri.toString() },
+          position: editor.selection.active,
+        });
+        if (!rawLocations || rawLocations.length === 0) {
+          vscode.window.showInformationMessage(emptyMessage);
+          return;
+        }
+        const converter = this.lspClient.protocol2CodeConverter;
+        const locations = rawLocations.map((loc) => converter.asLocation(loc));
+        if (locations.length === 1) {
+          const doc = await vscode.workspace.openTextDocument(locations[0].uri);
+          await vscode.window.showTextDocument(doc, {
+            selection: locations[0].range,
+          });
+        } else {
+          await vscode.commands.executeCommand(
+            'editor.action.peekLocations',
+            editor.document.uri,
+            editor.selection.active,
+            locations,
+            'peek',
+          );
+        }
+      } catch (err) {
+        this.logger.lsp.error(`${method} failed: ${err}`);
+      }
+    };
+
+    this.pushSubscription(
+      vscode.commands.registerCommand('mojo.navigation.parentModule', () =>
+        openLocationsFromLsp(
+          'mojo/parentModule',
+          'No parent Mojo package (__init__.mojo) found.',
+        ),
+      ),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand('mojo.navigation.relatedTests', () =>
+        openLocationsFromLsp(
+          'mojo/relatedTests',
+          'No related Mojo tests found for the symbol under cursor.',
+        ),
+      ),
+    );
+
     vscode.workspace.textDocuments.forEach((doc) =>
       this.tryStartLanguageClient(doc),
     );

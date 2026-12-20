@@ -260,6 +260,172 @@ export class MojoLSPManager extends DisposableContext {
       ),
     );
 
+    const applyLspTextEdits = async (
+      editor: vscode.TextEditor,
+      rawEdits: Array<{
+        range: {
+          start: { line: number; character: number };
+          end: { line: number; character: number };
+        };
+        newText: string;
+      }>,
+    ) => {
+      if (!Array.isArray(rawEdits) || rawEdits.length === 0) {
+        return;
+      }
+      const wsEdit = new vscode.WorkspaceEdit();
+      for (const e of rawEdits) {
+        wsEdit.replace(
+          editor.document.uri,
+          new vscode.Range(
+            new vscode.Position(e.range.start.line, e.range.start.character),
+            new vscode.Position(e.range.end.line, e.range.end.character),
+          ),
+          e.newText,
+        );
+      }
+      await vscode.workspace.applyEdit(wsEdit);
+    };
+
+    this.pushSubscription(
+      vscode.commands.registerCommand('mojo.editing.joinLines', async () => {
+        const editor = vscode.window.activeTextEditor;
+        if (
+          !editor ||
+          editor.document.languageId !== 'mojo' ||
+          !this.lspClient
+        ) {
+          return;
+        }
+        try {
+          const edits = await this.lspClient.sendRequest<
+            Array<{
+              range: {
+                start: { line: number; character: number };
+                end: { line: number; character: number };
+              };
+              newText: string;
+            }>
+          >('mojo/joinLines', {
+            textDocument: { uri: editor.document.uri.toString() },
+            ranges: editor.selections.map((s) => ({
+              start: { line: s.start.line, character: s.start.character },
+              end: { line: s.end.line, character: s.end.character },
+            })),
+          });
+          await applyLspTextEdits(editor, edits);
+        } catch (err) {
+          this.logger.lsp.error(`mojo/joinLines failed: ${err}`);
+        }
+      }),
+    );
+
+    const runMoveItem = async (direction: 'up' | 'down') => {
+      const editor = vscode.window.activeTextEditor;
+      if (!editor || editor.document.languageId !== 'mojo' || !this.lspClient) {
+        return;
+      }
+      try {
+        const sel = editor.selection;
+        const edits = await this.lspClient.sendRequest<
+          Array<{
+            range: {
+              start: { line: number; character: number };
+              end: { line: number; character: number };
+            };
+            newText: string;
+          }>
+        >('mojo/moveItem', {
+          textDocument: { uri: editor.document.uri.toString() },
+          range: {
+            start: { line: sel.start.line, character: sel.start.character },
+            end: { line: sel.end.line, character: sel.end.character },
+          },
+          direction,
+        });
+        await applyLspTextEdits(editor, edits);
+      } catch (err) {
+        this.logger.lsp.error(`mojo/moveItem (${direction}) failed: ${err}`);
+      }
+    };
+
+    this.pushSubscription(
+      vscode.commands.registerCommand('mojo.editing.moveItemUp', () =>
+        runMoveItem('up'),
+      ),
+    );
+    this.pushSubscription(
+      vscode.commands.registerCommand('mojo.editing.moveItemDown', () =>
+        runMoveItem('down'),
+      ),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand(
+        'mojo.editing.matchingBrace',
+        async () => {
+          const editor = vscode.window.activeTextEditor;
+          if (
+            !editor ||
+            editor.document.languageId !== 'mojo' ||
+            !this.lspClient
+          ) {
+            return;
+          }
+          try {
+            const positions = await this.lspClient.sendRequest<
+              Array<{ line: number; character: number }>
+            >('mojo/matchingBrace', {
+              textDocument: { uri: editor.document.uri.toString() },
+              positions: editor.selections.map((s) => ({
+                line: s.active.line,
+                character: s.active.character,
+              })),
+            });
+            if (Array.isArray(positions) && positions.length > 0) {
+              editor.selections = positions.map((p) => {
+                const pos = new vscode.Position(p.line, p.character);
+                return new vscode.Selection(pos, pos);
+              });
+              editor.revealRange(editor.selection);
+            }
+          } catch (err) {
+            this.logger.lsp.error(`mojo/matchingBrace failed: ${err}`);
+          }
+        },
+      ),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand(
+        'mojo.showReferences',
+        async (uriStr: string, line: number, character: number) => {
+          const uri = vscode.Uri.parse(uriStr);
+          const pos = new vscode.Position(line, character);
+          await vscode.commands.executeCommand(
+            'editor.action.referenceSearch.trigger',
+            uri,
+            pos,
+          );
+        },
+      ),
+    );
+
+    this.pushSubscription(
+      vscode.commands.registerCommand(
+        'mojo.showImplementations',
+        async (uriStr: string, line: number, character: number) => {
+          const uri = vscode.Uri.parse(uriStr);
+          const pos = new vscode.Position(line, character);
+          await vscode.commands.executeCommand(
+            'editor.action.peekImplementation',
+            uri,
+            pos,
+          );
+        },
+      ),
+    );
+
     vscode.workspace.textDocuments.forEach((doc) =>
       this.tryStartLanguageClient(doc),
     );
@@ -440,9 +606,20 @@ export class MojoLSPManager extends DisposableContext {
       this.statusBar.updateLsp(vscodelc.State.Stopped, true);
     });
 
+    const lintEnabled = config.get<boolean>(
+      'lint.enable',
+      defaultWorkspaceFolder,
+      true,
+    );
+
     // Configure the client options.
     const clientOptions: vscodelc.LanguageClientOptions = {
       errorHandler: crashCapObserver,
+      initializationOptions: {
+        lint: {
+          enable: lintEnabled,
+        },
+      },
       // All Mojo documents are served by a single language server; multiple
       // SDKs running concurrently is not supported.
       documentSelector: [

@@ -335,6 +335,12 @@
           "default": true,
           "description": "Show inline Run/Debug CodeLens actions above `def main()` and `def test_*()` functions."
         },
+        "mojo.lint.enable": {
+          "scope": "resource",
+          "type": "boolean",
+          "default": true,
+          "description": "Enable native Mojo semantic lint diagnostics (unused imports, unused `mut` parameters, and Mojo 1.3 modernization hints) in `mojo-lsp-server`."
+        },
         "mojo.completion.addCallParentheses": {
           "scope": "resource",
           "type": "boolean",
@@ -502,6 +508,26 @@
         "category": "Mojo",
         "command": "mojo.navigation.relatedTests",
         "title": "Go to Related Tests"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.editing.joinLines",
+        "title": "Join Lines"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.editing.moveItemUp",
+        "title": "Move Item Up"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.editing.moveItemDown",
+        "title": "Move Item Down"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.editing.matchingBrace",
+        "title": "Go to Matching Brace"
       }
     ],
     "submenus": [
@@ -548,6 +574,22 @@
         },
         {
           "command": "mojo.navigation.relatedTests",
+          "when": "resourceLangId == mojo"
+        },
+        {
+          "command": "mojo.editing.joinLines",
+          "when": "resourceLangId == mojo"
+        },
+        {
+          "command": "mojo.editing.moveItemUp",
+          "when": "resourceLangId == mojo"
+        },
+        {
+          "command": "mojo.editing.moveItemDown",
+          "when": "resourceLangId == mojo"
+        },
+        {
+          "command": "mojo.editing.matchingBrace",
           "when": "resourceLangId == mojo"
         },
         {

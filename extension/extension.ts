@@ -146,8 +146,9 @@ Activating the Mojo Extension
       this.pushSubscription(testManager);
       await testManager.activate();
 
-      // Initialize CodeLens for `main` and `test_*` functions.
-      this.pushSubscription(registerMojoCodeLens());
+      // Initialize CodeLens for `main` and `test_*` functions (yields to LSP
+      // when mojo-lsp-server advertises native codeLensProvider).
+      this.pushSubscription(registerMojoCodeLens(() => this.lspManager));
 
       // Initialize contextual & rust-analyzer-style postfix completions.
       this.pushSubscription(

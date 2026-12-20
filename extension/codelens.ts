@@ -14,6 +14,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import * as config from './utils/config';
+import { MojoLSPManager } from './lsp/lsp';
 import {
   discoverMainFunctionInText,
   discoverMojoTestsInText,
@@ -24,6 +25,17 @@ export class MojoCodeLensProvider implements vscode.CodeLensProvider {
   private readonly changeEmitter = new vscode.EventEmitter<void>();
   public readonly onDidChangeCodeLenses = this.changeEmitter.event;
 
+  constructor(
+    private readonly getLspManager?: () => MojoLSPManager | undefined,
+  ) {}
+
+  private hasServerCodeLens(): boolean {
+    return (
+      this.getLspManager?.()?.lspClient?.initializeResult?.capabilities
+        ?.codeLensProvider !== undefined
+    );
+  }
+
   public refresh() {
     this.changeEmitter.fire();
   }
@@ -33,6 +45,9 @@ export class MojoCodeLensProvider implements vscode.CodeLensProvider {
   }
 
   public provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
+    if (this.hasServerCodeLens()) {
+      return [];
+    }
     const workspaceFolder = vscode.workspace.getWorkspaceFolder(document.uri);
     if (!config.get<boolean>('codeLens.enabled', workspaceFolder, true)) {
       return [];
@@ -94,8 +109,10 @@ export class MojoCodeLensProvider implements vscode.CodeLensProvider {
   }
 }
 
-export function registerMojoCodeLens(): vscode.Disposable {
-  const provider = new MojoCodeLensProvider();
+export function registerMojoCodeLens(
+  getLspManager?: () => MojoLSPManager | undefined,
+): vscode.Disposable {
+  const provider = new MojoCodeLensProvider(getLspManager);
   const registration = vscode.languages.registerCodeLensProvider(
     { language: 'mojo' },
     provider,

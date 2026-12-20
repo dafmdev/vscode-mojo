@@ -150,7 +150,9 @@ Activating the Mojo Extension
       this.pushSubscription(registerMojoCodeLens());
 
       // Initialize contextual & rust-analyzer-style postfix completions.
-      this.pushSubscription(registerMojoCompletionProvider());
+      this.pushSubscription(
+        registerMojoCompletionProvider(() => this.lspManager),
+      );
 
       // Initialize hierarchical DocumentSymbol provider (Outline, Breadcrumbs,
       // Sticky Scroll, Go to Symbol) when the LSP does not supply one.

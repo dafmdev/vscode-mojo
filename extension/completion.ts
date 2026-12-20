@@ -13,6 +13,7 @@
 
 import * as vscode from 'vscode';
 import * as config from './utils/config';
+import { MojoLSPManager } from './lsp/lsp';
 import {
   extractPostfixTarget,
   isDecoratorPosition,
@@ -416,6 +417,17 @@ const POSTFIX_TEMPLATES: readonly PostfixSpec[] = [
 ];
 
 export class MojoCompletionProvider implements vscode.CompletionItemProvider {
+  constructor(
+    private readonly getLspManager?: () => MojoLSPManager | undefined,
+  ) {}
+
+  private hasEnhancedLspServer(): boolean {
+    const triggers =
+      this.getLspManager?.()?.lspClient?.initializeResult?.capabilities
+        ?.completionProvider?.triggerCharacters;
+    return Array.isArray(triggers) && triggers.includes('@');
+  }
+
   provideCompletionItems(
     document: vscode.TextDocument,
     position: vscode.Position,
@@ -439,9 +451,10 @@ export class MojoCompletionProvider implements vscode.CompletionItemProvider {
       workspaceFolder,
       true,
     );
+    const enhancedLsp = this.hasEnhancedLspServer();
 
-    // 1. Decorators on `@...`
-    if (contextualEnabled && isDecoratorPosition(linePrefix)) {
+    // 1. Decorators on `@...` (yield to LSP when enhanced mojo-lsp-server handles `@`)
+    if (contextualEnabled && !enhancedLsp && isDecoratorPosition(linePrefix)) {
       const atCol = linePrefix.lastIndexOf('@');
       const replaceRange = new vscode.Range(
         position.line,
@@ -554,8 +567,13 @@ export class MojoCompletionProvider implements vscode.CompletionItemProvider {
       return undefined;
     }
 
-    // 5. General Mojo 1.3 keyword completions (low priority so LSP symbols win).
-    return MOJO_KEYWORDS.map((kw, idx) => {
+    // 5. General Mojo 1.3 keyword completions (low priority so LSP symbols win;
+    // when enhanced mojo-lsp-server is active, only emit multi-token / snippet
+    // templates that the LSP doesn't supply so there are no duplicate plain keywords).
+    const keywords = enhancedLsp
+      ? MOJO_KEYWORDS.filter((kw) => kw.insertText !== undefined)
+      : MOJO_KEYWORDS;
+    return keywords.map((kw, idx) => {
       const item = new vscode.CompletionItem(
         kw.label,
         vscode.CompletionItemKind.Keyword,
@@ -571,13 +589,15 @@ export class MojoCompletionProvider implements vscode.CompletionItemProvider {
   }
 }
 
-export function registerMojoCompletionProvider(): vscode.Disposable {
+export function registerMojoCompletionProvider(
+  getLspManager?: () => MojoLSPManager | undefined,
+): vscode.Disposable {
   return vscode.languages.registerCompletionItemProvider(
     [
       { language: 'mojo' },
       { scheme: 'vscode-notebook-cell', language: 'mojo' },
     ],
-    new MojoCompletionProvider(),
+    new MojoCompletionProvider(getLspManager),
     '@',
     '.',
     '_',

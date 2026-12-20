@@ -209,6 +209,12 @@
             "Do nothing"
           ]
         },
+        "mojo.lsp.path": {
+          "scope": "window",
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Optional absolute path to a custom `mojo-lsp-server` binary. When set, this overrides the language server executable bundled with the detected Mojo SDK while preserving the SDK's environment and libraries."
+        },
         "mojo.lsp.includeDirs": {
           "scope": "window",
           "type": "array",

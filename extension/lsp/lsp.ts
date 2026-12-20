@@ -214,6 +214,7 @@ export class MojoLSPManager extends DisposableContext {
     this.pushSubscription(
       vscode.workspace.onDidChangeConfiguration(async (event) => {
         const lspConfigChanged =
+          event.affectsConfiguration('mojo.lsp.path') ||
           event.affectsConfiguration('mojo.lsp.includeDirs') ||
           event.affectsConfiguration('mojo.lsp.checkDocstrings') ||
           event.affectsConfiguration('mojo.lsp.logLevel') ||
@@ -343,8 +344,14 @@ export class MojoLSPManager extends DisposableContext {
       serverArgs.push('--attach-debugger-on-startup');
     }
 
+    const customLspPath = config
+      .get<string>('lsp.path', /*workspaceFolder=*/ undefined, '')
+      .trim();
+    const lspExecutable =
+      customLspPath.length > 0 ? customLspPath : sdk.lspPath;
+
     const serverOptions: vscodelc.ServerOptions = {
-      command: sdk.lspPath,
+      command: lspExecutable,
       args: serverArgs,
       options: {
         env: sdk.getProcessEnv(),
@@ -507,7 +514,7 @@ export class MojoLSPManager extends DisposableContext {
     crashCapObserver.setInner(languageClient.createDefaultErrorHandler());
 
     this.logger.lsp.info(
-      `Launching Language Server '${sdk.lspPath}' with options:`,
+      `Launching Language Server '${lspExecutable}' with options:`,
       serverArgs,
     );
     this.logger.lsp.info('Launching Language Server');

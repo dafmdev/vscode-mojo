@@ -62,6 +62,8 @@ export class SDK {
     readonly visualizersPath: string,
     /// The path to the LLDB executor.
     readonly lldbPath: string,
+    /// Optional path to the SDK's `lib/mojo` directory for `MODULAR_MOJO_MAX_IMPORT_PATH`.
+    readonly mojoImportPath?: string,
   ) {}
 
   @Memoize()
@@ -100,6 +102,16 @@ export class SDK {
       MODULAR_TELEMETRY_ENABLED: withTelemetry ? 'true' : 'false',
       MODULAR_MOJO_MAX_LLDB_PLUGIN_PATH: this.lldbPluginPath,
       MODULAR_MOJO_MAX_LLDB_VISUALIZERS_PATH: this.visualizersPath,
+      ...(this.mojoImportPath
+        ? {
+            MODULAR_MOJO_MAX_IMPORT_PATH: this.mojoImportPath,
+            MODULAR_MOJO_MAX_PACKAGE_ROOT: path.resolve(
+              this.mojoImportPath,
+              '..',
+              '..',
+            ),
+          }
+        : {}),
     };
   }
 }
@@ -120,6 +132,7 @@ class HomeSDK extends SDK {
     visualizersPath: string,
     lldbPath: string,
     private prefixPath?: string,
+    mojoImportPath?: string,
   ) {
     super(
       logger,
@@ -132,6 +145,7 @@ class HomeSDK extends SDK {
       mojoPath,
       visualizersPath,
       lldbPath,
+      mojoImportPath,
     );
   }
 
@@ -522,6 +536,10 @@ export class PythonEnvironmentManager extends DisposableContext {
 
     // We don't know the version intrinsically so we need to invoke it ourselves.
     const versionResult = await exec(`"${mojoPath}" --version`);
+    const candidateImportPath = path.join(libPath, 'mojo');
+    const mojoImportPath = (await directoryExists(candidateImportPath))
+      ? candidateImportPath
+      : undefined;
     const args = [this.logger, kind, versionResult.stdout] as const;
     const tools = [
       lspPath,
@@ -540,9 +558,10 @@ export class PythonEnvironmentManager extends DisposableContext {
         path.join(condaPrefix, 'share', 'max'),
         ...tools,
         condaPrefix,
+        mojoImportPath,
       );
     }
-    return new SDK(...args, ...tools);
+    return new SDK(...args, ...tools, mojoImportPath);
   }
 
   /// Attempts to create a SDK from a home path. Returns undefined if creation failed.

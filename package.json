@@ -181,11 +181,37 @@
         }
       }
     ],
+    "semanticTokenModifiers": [
+      {
+        "id": "comptime",
+        "description": "Compile-time aliases and parameters."
+      },
+      {
+        "id": "mutable",
+        "description": "Mutable variables and `mut` arguments."
+      },
+      {
+        "id": "consuming",
+        "description": "Owned or `deinit` arguments consumed by a function."
+      }
+    ],
     "semanticTokenScopes": [
       {
         "scopes": {
           "specialVariable": [
             "storage.type.function.python"
+          ],
+          "*.comptime": [
+            "variable.other.constant.mojo"
+          ],
+          "*.readonly": [
+            "variable.other.constant.mojo"
+          ],
+          "*.consuming": [
+            "variable.parameter.mojo"
+          ],
+          "method": [
+            "entity.name.function.member.mojo"
           ]
         }
       }

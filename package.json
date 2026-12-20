@@ -528,6 +528,41 @@
         "category": "Mojo",
         "command": "mojo.editing.matchingBrace",
         "title": "Go to Matching Brace"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.inspector.viewParsedIR",
+        "title": "View Parsed MLIR IR"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.inspector.viewSyntaxTree",
+        "title": "View Syntax Tree"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.inspector.viewComptimeExpansion",
+        "title": "View Comptime Expansion"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.inspector.viewMemoryLayout",
+        "title": "View Struct Memory Layout"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.inspector.viewPackageGraph",
+        "title": "View Package Dependency Graph"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.inspector.serverStatus",
+        "title": "Show Server Status"
+      },
+      {
+        "category": "Mojo",
+        "command": "mojo.lsp.statusMenu",
+        "title": "Language Server Menu"
       }
     ],
     "submenus": [
@@ -590,6 +625,26 @@
         },
         {
           "command": "mojo.editing.matchingBrace",
+          "when": "resourceLangId == mojo"
+        },
+        {
+          "command": "mojo.inspector.viewParsedIR",
+          "when": "resourceLangId == mojo"
+        },
+        {
+          "command": "mojo.inspector.viewSyntaxTree",
+          "when": "resourceLangId == mojo"
+        },
+        {
+          "command": "mojo.inspector.viewComptimeExpansion",
+          "when": "resourceLangId == mojo"
+        },
+        {
+          "command": "mojo.inspector.viewMemoryLayout",
+          "when": "resourceLangId == mojo"
+        },
+        {
+          "command": "mojo.inspector.viewPackageGraph",
           "when": "resourceLangId == mojo"
         },
         {

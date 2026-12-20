@@ -24,6 +24,7 @@ import { MojoTestManager } from './testing/testing';
 import { registerMojoTaskProvider } from './tasks';
 import { registerMojoCodeLens } from './codelens';
 import { registerMojoCompletionProvider } from './completion';
+import { registerMojoInspector } from './inspector';
 import { registerMojoDocumentSymbolProvider } from './symbols';
 import { Mutex } from 'async-mutex';
 import { TelemetryReporter } from './telemetry';
@@ -159,6 +160,29 @@ Activating the Mojo Extension
       // Sticky Scroll, Go to Symbol) when the LSP does not supply one.
       this.pushSubscription(
         registerMojoDocumentSymbolProvider(() => this.lspManager),
+      );
+
+      // Initialize the live Mojo compiler inspector (`mojo-inspector://`) and
+      // interactive LSP status bar QuickPick menu.
+      this.pushSubscription(
+        registerMojoInspector(
+          () => this.lspManager,
+          () => this.pyenvManager,
+          this.logger,
+        ),
+      );
+
+      // Watch project manifests so environment/dependency changes refresh the
+      // active Mojo SDK automatically.
+      const manifestWatcher = vscode.workspace.createFileSystemWatcher(
+        '**/{pixi.toml,pyproject.toml,mojoproject.toml}',
+      );
+      this.pushSubscription(manifestWatcher);
+      this.pushSubscription(
+        manifestWatcher.onDidChange(() => this.pyenvManager?.refresh()),
+      );
+      this.pushSubscription(
+        manifestWatcher.onDidCreate(() => this.pyenvManager?.refresh()),
       );
 
       // Initialize the LSPs

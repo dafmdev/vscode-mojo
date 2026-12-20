@@ -57,7 +57,7 @@ export class SDKStatusBar implements vscode.Disposable {
       65,
     );
     this.lspStatusBarItem.name = 'Mojo LSP';
-    this.lspStatusBarItem.command = 'mojo.lsp.restart';
+    this.lspStatusBarItem.command = 'mojo.lsp.statusMenu';
     this.updateLsp(undefined);
 
     // Watch for mojo files being opened.
@@ -199,7 +199,7 @@ export class SDKStatusBar implements vscode.Disposable {
       case vscodelc.State.Running:
         this.lspStatusBarItem.text = '$(check) Mojo LSP';
         this.lspStatusBarItem.tooltip =
-          'Mojo language server is running. Click to restart.';
+          'Mojo language server is running. Click for status, inspectors, and restart.';
         this.lspStatusBarItem.backgroundColor = undefined;
         break;
       case vscodelc.State.Starting:

@@ -95,5 +95,16 @@ Summary [ 0.038 ] 3 tests run: 1 passed , 1 failed , 1 skipped
     assert.ok(skip);
     assert.strictEqual(skip.status, 'skipped');
     assert.strictEqual(skip.durationMs, 1);
+
+    // Mojo 1.3.0 emits lowercase pass/fail/skip labels.
+    const v13Output = `
+Running 2 tests for /tmp/test_v13.mojo
+    pass [ 0.001 ] test_v13_pass
+    fail [ 0.005 ] test_v13_fail
+      At /tmp/test_v13.mojo:4:5: AssertionError: boom
+`;
+    const parsed13 = parseTestSuiteOutput(v13Output);
+    assert.strictEqual(parsed13.get('test_v13_pass')?.status, 'passed');
+    assert.strictEqual(parsed13.get('test_v13_fail')?.status, 'failed');
   });
 });

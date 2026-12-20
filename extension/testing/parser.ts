@@ -46,7 +46,7 @@ const TOP_LEVEL_TEST_RE = /^(?:(?:__)?async\s+)?(?:def|fn)\s+(test_\w+)\s*\(/;
 const TOP_LEVEL_MAIN_RE = /^(?:(?:__)?async\s+)?(?:def|fn)\s+(main)\s*\(/;
 const TEST_SUITE_MARKER_RE = /\bTestSuite\b/;
 const RESULT_LINE_RE =
-  /^\s*(PASS|FAIL|SKIP)\s+\[\s*([0-9]+(?:\.[0-9]+)?)\s*\]\s+(\S+)\s*$/;
+  /^\s*(PASS|FAIL|SKIP)\s+\[\s*([0-9]+(?:\.[0-9]+)?)\s*\]\s+(\S+)\s*$/i;
 const SUMMARY_SEPARATOR_RE = /^-{4,}\s*$/;
 const AT_LOCATION_RE = /^\s*At\s+(.+?):(\d+):(\d+):\s*(.*)$/;
 
@@ -194,7 +194,7 @@ export function parseTestSuiteOutput(
     const resultMatch = line.match(RESULT_LINE_RE);
     if (resultMatch) {
       flushFailure();
-      const rawStatus = resultMatch[1];
+      const rawStatus = resultMatch[1].toUpperCase();
       const durationSec = parseFloat(resultMatch[2]);
       const name = resultMatch[3];
       const status: ParsedTestResult['status'] =

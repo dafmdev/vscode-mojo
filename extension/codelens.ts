@@ -13,6 +13,7 @@
 
 import * as path from 'path';
 import * as vscode from 'vscode';
+import * as vscodelc from 'vscode-languageclient/node';
 import * as config from './utils/config';
 import { MojoLSPManager } from './lsp/lsp';
 import {
@@ -24,15 +25,35 @@ import {
 export class MojoCodeLensProvider implements vscode.CodeLensProvider {
   private readonly changeEmitter = new vscode.EventEmitter<void>();
   public readonly onDidChangeCodeLenses = this.changeEmitter.event;
+  private clientStateDisposable?: vscode.Disposable;
+  private lspSubscription?: { unsubscribe(): void };
 
   constructor(
     private readonly getLspManager?: () => MojoLSPManager | undefined,
   ) {}
 
+  public bindLspManager() {
+    const manager = this.getLspManager?.();
+    if (!manager || this.lspSubscription) {
+      return;
+    }
+    this.lspSubscription = manager.lspClientChanges.subscribe((client) => {
+      this.clientStateDisposable?.dispose();
+      this.clientStateDisposable = undefined;
+      if (client) {
+        this.clientStateDisposable = client.onDidChangeState(() => {
+          this.refresh();
+        });
+      }
+      this.refresh();
+    });
+  }
+
   private hasServerCodeLens(): boolean {
+    const client = this.getLspManager?.()?.lspClient;
     return (
-      this.getLspManager?.()?.lspClient?.initializeResult?.capabilities
-        ?.codeLensProvider !== undefined
+      client?.state === vscodelc.State.Running &&
+      client.initializeResult?.capabilities?.codeLensProvider !== undefined
     );
   }
 
@@ -41,10 +62,13 @@ export class MojoCodeLensProvider implements vscode.CodeLensProvider {
   }
 
   public dispose() {
+    this.clientStateDisposable?.dispose();
+    this.lspSubscription?.unsubscribe();
     this.changeEmitter.dispose();
   }
 
   public provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
+    this.bindLspManager();
     if (this.hasServerCodeLens()) {
       return [];
     }

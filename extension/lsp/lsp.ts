@@ -22,6 +22,7 @@ import {
   shouldAddCallParentheses,
 } from './completionHelpers';
 import { DisposableContext } from '../utils/disposableContext';
+import { Mutex } from 'async-mutex';
 import { Subject } from 'rxjs';
 import { Logger } from '../logging';
 import { LSPRecorder } from './recorder';
@@ -42,6 +43,8 @@ export class MojoLSPManager extends DisposableContext {
   private statusBarItem: Optional<vscode.StatusBarItem>;
   private statusBar: SDKStatusBar;
   private attachDebugger: boolean = false;
+  private restartMutex = new Mutex();
+  private lastSdkPath?: string;
   /// Set when the language client's error handler hits the crash cap and
   /// returns DoNotRestart. Cleared on the next transition to Starting or
   /// Running so a manual restart (or a successful auto-recovery) drops the
@@ -65,27 +68,33 @@ export class MojoLSPManager extends DisposableContext {
   async activate() {
     this.pushSubscription(
       vscode.commands.registerCommand('mojo.lsp.restart', async () => {
-        // Wait for the language server to stop. This allows a graceful
-        // shutdown of the server instead of simply terminating the process,
-        // which is important for tracing. Skip stop() when the client
-        // isn't currently running — `lspClient` may be defined but in a
-        // non-running state (e.g. after `mojo.lsp.stop` or after the
-        // crash-restart cap fired), and calling stop() in those cases
-        // throws "Client is not running and can't be stopped".
-        if (this.lspClient && this.lspClient.state !== vscodelc.State.Stopped) {
-          await this.lspClient.stop();
-        }
+        await this.restartMutex.runExclusive(async () => {
+          // Wait for the language server to stop gracefully when running.
+          // Calling stop() when Stopped or Starting throws in
+          // vscode-languageclient.
+          if (
+            this.lspClient &&
+            this.lspClient.state === vscodelc.State.Running
+          ) {
+            await this.lspClient.stop().catch(() => {
+              // Ignore shutdown errors during restart.
+            });
+          }
 
-        this.dispose();
-        this.lspClient = undefined;
-        await this.activate();
+          this.dispose();
+          this.lspClient = undefined;
+          this.lastSdkPath = undefined;
+          await this.activate();
+        });
       }),
     );
 
     this.pushSubscription(
       vscode.commands.registerCommand('mojo.lsp.stop', async () => {
-        if (this.lspClient) {
-          await this.lspClient.stop();
+        if (this.lspClient && this.lspClient.state === vscodelc.State.Running) {
+          await this.lspClient.stop().catch(() => {
+            // Ignore shutdown errors.
+          });
           // We do not set lspClient to undefined, as this would trigger
           // restarting the client when a new mojo file is opened.
         }
@@ -196,6 +205,18 @@ export class MojoLSPManager extends DisposableContext {
       }),
     );
 
+    const isMethodNotFound = (err: unknown): boolean =>
+      typeof err === 'object' &&
+      err !== null &&
+      (err as { code?: number }).code === -32601;
+
+    const getRunningClient = (): vscodelc.LanguageClient | undefined => {
+      if (this.lspClient && this.lspClient.state === vscodelc.State.Running) {
+        return this.lspClient;
+      }
+      return undefined;
+    };
+
     const openLocationsFromLsp = async (
       method: string,
       emptyMessage: string,
@@ -204,24 +225,26 @@ export class MojoLSPManager extends DisposableContext {
       if (!editor || editor.document.languageId !== 'mojo') {
         return;
       }
-      if (!this.lspClient) {
+      const client = getRunningClient();
+      if (!client) {
         vscode.window.showWarningMessage(
           'Mojo Language Server is not running.',
         );
         return;
       }
       try {
-        const rawLocations = await this.lspClient.sendRequest<
-          vscodelc.Location[]
-        >(method, {
-          textDocument: { uri: editor.document.uri.toString() },
-          position: editor.selection.active,
-        });
+        const rawLocations = await client.sendRequest<vscodelc.Location[]>(
+          method,
+          {
+            textDocument: { uri: editor.document.uri.toString() },
+            position: editor.selection.active,
+          },
+        );
         if (!rawLocations || rawLocations.length === 0) {
           vscode.window.showInformationMessage(emptyMessage);
           return;
         }
-        const converter = this.lspClient.protocol2CodeConverter;
+        const converter = client.protocol2CodeConverter;
         const locations = rawLocations.map((loc) => converter.asLocation(loc));
         if (locations.length === 1) {
           const doc = await vscode.workspace.openTextDocument(locations[0].uri);
@@ -239,6 +262,11 @@ export class MojoLSPManager extends DisposableContext {
         }
       } catch (err) {
         this.logger.lsp.error(`${method} failed: ${err}`);
+        if (isMethodNotFound(err)) {
+          vscode.window.showWarningMessage(
+            `The connected mojo-lsp-server does not support ${method}.`,
+          );
+        }
       }
     };
 
@@ -290,15 +318,12 @@ export class MojoLSPManager extends DisposableContext {
     this.pushSubscription(
       vscode.commands.registerCommand('mojo.editing.joinLines', async () => {
         const editor = vscode.window.activeTextEditor;
-        if (
-          !editor ||
-          editor.document.languageId !== 'mojo' ||
-          !this.lspClient
-        ) {
+        const client = getRunningClient();
+        if (!editor || editor.document.languageId !== 'mojo' || !client) {
           return;
         }
         try {
-          const edits = await this.lspClient.sendRequest<
+          const edits = await client.sendRequest<
             Array<{
               range: {
                 start: { line: number; character: number };
@@ -316,18 +341,24 @@ export class MojoLSPManager extends DisposableContext {
           await applyLspTextEdits(editor, edits);
         } catch (err) {
           this.logger.lsp.error(`mojo/joinLines failed: ${err}`);
+          if (isMethodNotFound(err)) {
+            vscode.window.showWarningMessage(
+              'The connected mojo-lsp-server does not support mojo/joinLines.',
+            );
+          }
         }
       }),
     );
 
     const runMoveItem = async (direction: 'up' | 'down') => {
       const editor = vscode.window.activeTextEditor;
-      if (!editor || editor.document.languageId !== 'mojo' || !this.lspClient) {
+      const client = getRunningClient();
+      if (!editor || editor.document.languageId !== 'mojo' || !client) {
         return;
       }
       try {
         const sel = editor.selection;
-        const edits = await this.lspClient.sendRequest<
+        const edits = await client.sendRequest<
           Array<{
             range: {
               start: { line: number; character: number };
@@ -346,6 +377,11 @@ export class MojoLSPManager extends DisposableContext {
         await applyLspTextEdits(editor, edits);
       } catch (err) {
         this.logger.lsp.error(`mojo/moveItem (${direction}) failed: ${err}`);
+        if (isMethodNotFound(err)) {
+          vscode.window.showWarningMessage(
+            'The connected mojo-lsp-server does not support mojo/moveItem.',
+          );
+        }
       }
     };
 
@@ -365,15 +401,12 @@ export class MojoLSPManager extends DisposableContext {
         'mojo.editing.matchingBrace',
         async () => {
           const editor = vscode.window.activeTextEditor;
-          if (
-            !editor ||
-            editor.document.languageId !== 'mojo' ||
-            !this.lspClient
-          ) {
+          const client = getRunningClient();
+          if (!editor || editor.document.languageId !== 'mojo' || !client) {
             return;
           }
           try {
-            const positions = await this.lspClient.sendRequest<
+            const positions = await client.sendRequest<
               Array<{ line: number; character: number }>
             >('mojo/matchingBrace', {
               textDocument: { uri: editor.document.uri.toString() },
@@ -391,21 +424,58 @@ export class MojoLSPManager extends DisposableContext {
             }
           } catch (err) {
             this.logger.lsp.error(`mojo/matchingBrace failed: ${err}`);
+            if (isMethodNotFound(err)) {
+              vscode.window.showWarningMessage(
+                'The connected mojo-lsp-server does not support mojo/matchingBrace.',
+              );
+            }
           }
         },
       ),
     );
 
+    const normalizeToLocations = (
+      raw: Array<vscode.Location | vscode.LocationLink> | undefined,
+    ): vscode.Location[] => {
+      if (!Array.isArray(raw)) {
+        return [];
+      }
+      return raw.map((item) =>
+        'targetUri' in item
+          ? new vscode.Location(
+              item.targetUri,
+              item.targetSelectionRange ?? item.targetRange,
+            )
+          : item,
+      );
+    };
+
     this.pushSubscription(
       vscode.commands.registerCommand(
         'mojo.showReferences',
-        async (uriStr: string, line: number, character: number) => {
-          const uri = vscode.Uri.parse(uriStr);
+        async (
+          uriArg?: vscode.Uri | string,
+          line?: number,
+          character?: number,
+        ) => {
+          if (
+            uriArg === undefined ||
+            typeof line !== 'number' ||
+            typeof character !== 'number'
+          ) {
+            return;
+          }
+          const uri =
+            typeof uriArg === 'string' ? vscode.Uri.parse(uriArg) : uriArg;
           const pos = new vscode.Position(line, character);
+          const locations = await vscode.commands.executeCommand<
+            vscode.Location[]
+          >('vscode.executeReferenceProvider', uri, pos);
           await vscode.commands.executeCommand(
-            'editor.action.referenceSearch.trigger',
+            'editor.action.showReferences',
             uri,
             pos,
+            locations ?? [],
           );
         },
       ),
@@ -414,13 +484,29 @@ export class MojoLSPManager extends DisposableContext {
     this.pushSubscription(
       vscode.commands.registerCommand(
         'mojo.showImplementations',
-        async (uriStr: string, line: number, character: number) => {
-          const uri = vscode.Uri.parse(uriStr);
+        async (
+          uriArg?: vscode.Uri | string,
+          line?: number,
+          character?: number,
+        ) => {
+          if (
+            uriArg === undefined ||
+            typeof line !== 'number' ||
+            typeof character !== 'number'
+          ) {
+            return;
+          }
+          const uri =
+            typeof uriArg === 'string' ? vscode.Uri.parse(uriArg) : uriArg;
           const pos = new vscode.Position(line, character);
+          const raw = await vscode.commands.executeCommand<
+            Array<vscode.Location | vscode.LocationLink>
+          >('vscode.executeImplementationProvider', uri, pos);
           await vscode.commands.executeCommand(
-            'editor.action.peekImplementation',
+            'editor.action.showReferences',
             uri,
             pos,
+            normalizeToLocations(raw),
           );
         },
       ),
@@ -436,9 +522,13 @@ export class MojoLSPManager extends DisposableContext {
     );
 
     this.pushSubscription(
-      this.envManager.onEnvironmentChange(() => {
+      this.envManager.onEnvironmentChange(async () => {
+        const sdk = await this.envManager.getActiveSDK();
+        if (this.lspClient && sdk?.lspPath === this.lastSdkPath) {
+          return;
+        }
         this.logger.info('Restarting language server due to SDK change');
-        vscode.commands.executeCommand('mojo.lsp.restart');
+        await vscode.commands.executeCommand('mojo.lsp.restart');
       }),
     );
 
@@ -449,7 +539,8 @@ export class MojoLSPManager extends DisposableContext {
           event.affectsConfiguration('mojo.lsp.includeDirs') ||
           event.affectsConfiguration('mojo.lsp.checkDocstrings') ||
           event.affectsConfiguration('mojo.lsp.logLevel') ||
-          event.affectsConfiguration('mojo.lsp.extraArgs');
+          event.affectsConfiguration('mojo.lsp.extraArgs') ||
+          event.affectsConfiguration('mojo.lint.enable');
         if (!lspConfigChanged || !this.lspClient) {
           return;
         }
@@ -503,6 +594,7 @@ export class MojoLSPManager extends DisposableContext {
     );
     const lspClient = this.activateLanguageClient(sdk, includeDirs);
     this.lspClient = lspClient;
+    this.lastSdkPath = sdk.lspPath;
     this.lspClientChanges.next(lspClient);
 
     // Forward LSP state transitions to the status bar.
@@ -521,8 +613,12 @@ export class MojoLSPManager extends DisposableContext {
 
     this.pushSubscription(
       new vscode.Disposable(() => {
-        lspClient.stop();
-        lspClient.dispose();
+        if (lspClient.state === vscodelc.State.Running) {
+          void lspClient.stop().catch(() => {
+            // Ignore shutdown errors on dispose.
+          });
+        }
+        void lspClient.dispose();
         this.lspClientChanges.next(undefined);
         this.statusBar.updateLsp(undefined);
       }),
@@ -612,6 +708,11 @@ export class MojoLSPManager extends DisposableContext {
       true,
     );
 
+    const mojoFileWatcher = vscode.workspace.createFileSystemWatcher(
+      '**/*.{mojo,🔥,ipynb}',
+    );
+    this.pushSubscription(mojoFileWatcher);
+
     // Configure the client options.
     const clientOptions: vscodelc.LanguageClientOptions = {
       errorHandler: crashCapObserver,
@@ -634,9 +735,7 @@ export class MojoLSPManager extends DisposableContext {
       synchronize: {
         // Notify the server about file changes following the given file
         // pattern.
-        fileEvents: vscode.workspace.createFileSystemWatcher(
-          '**/*.{mojo,🔥,ipynb}',
-        ),
+        fileEvents: mojoFileWatcher,
       },
       outputChannel: this.logger.lsp.outputChannel,
 
@@ -658,6 +757,47 @@ export class MojoLSPManager extends DisposableContext {
         } else {
           return next(method, param);
         }
+      },
+      async provideCodeLenses(document, token, next) {
+        const workspaceFolder = vscode.workspace.getWorkspaceFolder(
+          document.uri,
+        );
+        if (!config.get<boolean>('codeLens.enabled', workspaceFolder, true)) {
+          return [];
+        }
+        const lenses = await next(document, token);
+        if (!Array.isArray(lenses)) {
+          return lenses;
+        }
+        // Normalize string URI arguments emitted by mojo-lsp-server into
+        // vscode.Uri objects for client Run/Debug/Test commands.
+        const uriCommands = new Set([
+          'mojo.file.run',
+          'mojo.file.debug',
+          'mojo.test.runSingle',
+          'mojo.test.debugSingle',
+          'mojo.showReferences',
+          'mojo.showImplementations',
+        ]);
+        for (const lens of lenses) {
+          if (
+            lens.command &&
+            uriCommands.has(lens.command.command) &&
+            Array.isArray(lens.command.arguments) &&
+            typeof lens.command.arguments[0] === 'string'
+          ) {
+            lens.command.arguments[0] = vscode.Uri.parse(
+              lens.command.arguments[0],
+            );
+          }
+        }
+        return lenses;
+      },
+      // Keep extension/formatter.ts as the single authoritative VS Code
+      // formatter so mojo.formatting.{provider,lineLength,args} are always
+      // respected without duplicate DocumentFormattingEditProviders.
+      provideDocumentFormattingEdits() {
+        return undefined;
       },
       async provideCompletionItem(document, position, context, token, next) {
         const result = await next(document, position, context, token);

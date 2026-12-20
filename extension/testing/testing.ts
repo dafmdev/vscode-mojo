@@ -110,11 +110,15 @@ export class MojoTestManager extends DisposableContext {
       }),
     );
 
+    const normalizeUri = (uri?: vscode.Uri | string): vscode.Uri | undefined =>
+      typeof uri === 'string' ? vscode.Uri.parse(uri) : uri;
+
     this.pushSubscription(
       vscode.commands.registerCommand(
         'mojo.test.runSingle',
-        async (uri?: vscode.Uri, testName?: string) => {
-          const targetUri = uri ?? vscode.window.activeTextEditor?.document.uri;
+        async (uri?: vscode.Uri | string, testName?: string) => {
+          const targetUri =
+            normalizeUri(uri) ?? vscode.window.activeTextEditor?.document.uri;
           if (!targetUri) {
             return;
           }
@@ -142,8 +146,9 @@ export class MojoTestManager extends DisposableContext {
     this.pushSubscription(
       vscode.commands.registerCommand(
         'mojo.test.debugSingle',
-        async (uri?: vscode.Uri, testName?: string) => {
-          const targetUri = uri ?? vscode.window.activeTextEditor?.document.uri;
+        async (uri?: vscode.Uri | string, testName?: string) => {
+          const targetUri =
+            normalizeUri(uri) ?? vscode.window.activeTextEditor?.document.uri;
           if (!targetUri) {
             return;
           }

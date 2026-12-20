@@ -29,9 +29,12 @@ same first-class Mojo development experience.
 
 ## Neovim (`vim.lsp.config`)
 
+> Note: Pass `init_options = { lint = { enable = true } }` (safely ignored by
+> older `mojo-lsp-server` builds) or add `"--enable-lints"` on newer builds.
+
 ```lua
 vim.lsp.config("mojo", {
-  cmd = { "mojo-lsp-server", "--enable-lints" },
+  cmd = { "mojo-lsp-server" },
   filetypes = { "mojo" },
   root_markers = { "pixi.toml", "mojoproject.toml", "pyproject.toml", ".git" },
   init_options = {
@@ -48,8 +51,7 @@ vim.lsp.enable("mojo")
   "lsp": {
     "mojo-lsp-server": {
       "binary": {
-        "path": "mojo-lsp-server",
-        "arguments": ["--enable-lints"]
+        "path": "mojo-lsp-server"
       },
       "initialization_options": {
         "lint": { "enable": true }

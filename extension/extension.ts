@@ -172,17 +172,44 @@ Activating the Mojo Extension
         ),
       );
 
-      // Watch project manifests so environment/dependency changes refresh the
-      // active Mojo SDK automatically.
+      // Watch project manifests (excluding virtualenv/package/build caches)
+      // with debouncing so environment/dependency changes refresh the SDK
+      // without thrashing on rapid saves.
       const manifestWatcher = vscode.workspace.createFileSystemWatcher(
         '**/{pixi.toml,pyproject.toml,mojoproject.toml}',
       );
+      let manifestRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+      const scheduleManifestRefresh = (uri: vscode.Uri) => {
+        const normalized = uri.fsPath.replace(/\\/g, '/');
+        if (
+          /\/(?:\.pixi|\.venv|venv|node_modules|\.git|\.derived)\//.test(
+            normalized,
+          )
+        ) {
+          return;
+        }
+        if (manifestRefreshTimer !== undefined) {
+          clearTimeout(manifestRefreshTimer);
+        }
+        manifestRefreshTimer = setTimeout(() => {
+          manifestRefreshTimer = undefined;
+          this.pyenvManager?.refresh();
+        }, 1200);
+      };
       this.pushSubscription(manifestWatcher);
       this.pushSubscription(
-        manifestWatcher.onDidChange(() => this.pyenvManager?.refresh()),
+        manifestWatcher.onDidChange(scheduleManifestRefresh),
       );
       this.pushSubscription(
-        manifestWatcher.onDidCreate(() => this.pyenvManager?.refresh()),
+        manifestWatcher.onDidCreate(scheduleManifestRefresh),
+      );
+      this.pushSubscription(
+        new vscode.Disposable(() => {
+          if (manifestRefreshTimer !== undefined) {
+            clearTimeout(manifestRefreshTimer);
+            manifestRefreshTimer = undefined;
+          }
+        }),
       );
 
       // Initialize the LSPs

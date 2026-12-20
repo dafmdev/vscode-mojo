@@ -84,14 +84,21 @@ class ExecutionManager extends DisposableContext {
     return this.context.globalState.update(this.getFileArgsKey(path), fileArgs);
   }
 
+  private normalizeUri(file?: vscode.Uri | string): vscode.Uri | undefined {
+    if (typeof file === 'string') {
+      return vscode.Uri.parse(file);
+    }
+    return file;
+  }
+
   /**
    * Activate the run commands, used for executing and debugging mojo files.
    */
   activateRunCommands() {
     const cmd = 'mojo.file.run';
     this.pushSubscription(
-      vscode.commands.registerCommand(cmd, (file?: vscode.Uri) => {
-        this.executeFileInTerminal(file);
+      vscode.commands.registerCommand(cmd, (file?: vscode.Uri | string) => {
+        this.executeFileInTerminal(this.normalizeUri(file));
         return true;
       }),
     );
@@ -141,9 +148,9 @@ class ExecutionManager extends DisposableContext {
 
     for (const cmd of ['mojo.file.debug', 'mojo.file.debug-in-terminal']) {
       this.pushSubscription(
-        vscode.commands.registerCommand(cmd, (file: vscode.Uri) => {
+        vscode.commands.registerCommand(cmd, (file?: vscode.Uri | string) => {
           this.debugFile(
-            file,
+            this.normalizeUri(file) as vscode.Uri,
             /*runInTerminal=*/ cmd === 'mojo.file.debug-in-terminal',
           );
           return true;

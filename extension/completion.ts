@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 import * as vscode from 'vscode';
+import * as vscodelc from 'vscode-languageclient/node';
 import * as config from './utils/config';
 import { MojoLSPManager } from './lsp/lsp';
 import {
@@ -422,16 +423,22 @@ export class MojoCompletionProvider implements vscode.CompletionItemProvider {
   ) {}
 
   private hasEnhancedLspServer(): boolean {
+    const client = this.getLspManager?.()?.lspClient;
+    if (!client || client.state !== vscodelc.State.Running) {
+      return false;
+    }
     const triggers =
-      this.getLspManager?.()?.lspClient?.initializeResult?.capabilities
-        ?.completionProvider?.triggerCharacters;
+      client.initializeResult?.capabilities?.completionProvider
+        ?.triggerCharacters;
     return Array.isArray(triggers) && triggers.includes('@');
   }
 
   private hasServerSmartCompletions(): boolean {
+    const client = this.getLspManager?.()?.lspClient;
     return (
-      this.getLspManager?.()?.lspClient?.initializeResult?.capabilities
-        ?.completionProvider?.resolveProvider === true
+      this.hasEnhancedLspServer() &&
+      client?.initializeResult?.capabilities?.completionProvider
+        ?.resolveProvider === true
     );
   }
 

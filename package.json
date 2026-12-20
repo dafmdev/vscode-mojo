@@ -197,6 +197,7 @@
     ],
     "semanticTokenScopes": [
       {
+        "language": "mojo",
         "scopes": {
           "specialVariable": [
             "storage.type.function.python"
@@ -336,7 +337,7 @@
           "description": "Show inline Run/Debug CodeLens actions above `def main()` and `def test_*()` functions."
         },
         "mojo.lint.enable": {
-          "scope": "resource",
+          "scope": "window",
           "type": "boolean",
           "default": true,
           "description": "Enable native Mojo semantic lint diagnostics (unused imports, unused `mut` parameters, and Mojo 1.3 modernization hints) in `mojo-lsp-server`."

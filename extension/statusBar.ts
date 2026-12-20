@@ -213,11 +213,11 @@ export class SDKStatusBar implements vscode.Disposable {
             '$(error) Mojo LSP stopped (repeated crashes)';
           this.lspStatusBarItem.tooltip =
             'Mojo language server stopped after repeated crashes. ' +
-            'Click to restart, or check the output channel for details.';
+            'Click to open the Mojo LSP menu to restart or view logs.';
         } else {
           this.lspStatusBarItem.text = '$(error) Mojo LSP stopped';
           this.lspStatusBarItem.tooltip =
-            'Mojo language server is not running. Click to restart.';
+            'Mojo language server is not running. Click to open the Mojo LSP menu.';
         }
         this.lspStatusBarItem.backgroundColor = errorBg;
         break;

@@ -540,6 +540,7 @@ export class MojoLSPManager extends DisposableContext {
           event.affectsConfiguration('mojo.lsp.checkDocstrings') ||
           event.affectsConfiguration('mojo.lsp.logLevel') ||
           event.affectsConfiguration('mojo.lsp.extraArgs') ||
+          event.affectsConfiguration('mojo.lsp.extraEnv') ||
           event.affectsConfiguration('mojo.lint.enable');
         if (!lspConfigChanged || !this.lspClient) {
           return;
@@ -682,6 +683,18 @@ export class MojoLSPManager extends DisposableContext {
     const lspExecutable =
       customLspPath.length > 0 ? customLspPath : sdk.lspPath;
 
+    const rawExtraEnv = config.get<Record<string, string>>(
+      'lsp.extraEnv',
+      /*workspaceFolder=*/ undefined,
+      {},
+    );
+    const extraEnv: Record<string, string> = {};
+    for (const [key, value] of Object.entries(rawExtraEnv)) {
+      if (typeof value === 'string') {
+        extraEnv[key] = substituteVariables(value, defaultWorkspaceFolder);
+      }
+    }
+
     const serverOptions: vscodelc.ServerOptions = {
       command: lspExecutable,
       args: serverArgs,
@@ -689,6 +702,7 @@ export class MojoLSPManager extends DisposableContext {
         env: {
           ...process.env,
           ...sdk.getProcessEnv(),
+          ...extraEnv,
         },
       },
     };

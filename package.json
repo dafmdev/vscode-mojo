@@ -300,6 +300,15 @@
           },
           "description": "Additional CLI arguments passed to `mojo-lsp-server`."
         },
+        "mojo.lsp.extraEnv": {
+          "scope": "window",
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string"
+          },
+          "markdownDescription": "Additional environment variables passed to `mojo-lsp-server`, overriding values from the detected Mojo SDK (for example, `MODULAR_MOJO_MAX_IMPORT_PATH` when testing a custom `mojo.lsp.path`). Supports `${workspaceFolder}` substitution."
+        },
         "mojo.formatting.provider": {
           "scope": "resource",
           "type": "string",

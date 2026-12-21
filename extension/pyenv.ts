@@ -99,10 +99,31 @@ export class SDK {
 
   /// Gets an appropriate environment to spawn subprocesses from this SDK.
   public getProcessEnv(withTelemetry: boolean = true) {
+    const crashpadCandidates: string[] = [];
+    if (this.mojoImportPath) {
+      crashpadCandidates.push(
+        path.resolve(
+          this.mojoImportPath,
+          '..',
+          '..',
+          'bin',
+          'modular-crashpad-handler',
+        ),
+      );
+    }
+    crashpadCandidates.push(
+      path.join(path.dirname(this.mojoPath), 'modular-crashpad-handler'),
+    );
+    const crashpadHandlerPath = crashpadCandidates.find((candidate) =>
+      fs.existsSync(candidate),
+    );
     return {
       MODULAR_TELEMETRY_ENABLED: withTelemetry ? 'true' : 'false',
       MODULAR_MOJO_MAX_LLDB_PLUGIN_PATH: this.lldbPluginPath,
       MODULAR_MOJO_MAX_LLDB_VISUALIZERS_PATH: this.visualizersPath,
+      ...(crashpadHandlerPath
+        ? { MODULAR_CRASH_REPORTING_HANDLER_PATH: crashpadHandlerPath }
+        : {}),
       ...(this.mojoImportPath
         ? {
             MODULAR_MOJO_MAX_IMPORT_PATH: this.mojoImportPath,
